@@ -21,8 +21,6 @@ use tarn_nsh_shared::tour_art::turning_card;
 
 use super::mac::keys;
 use super::{Screen, Ui, caption, icons, pill, small};
-use crate::data::Platform;
-use crate::shell::Shell;
 use crate::theme::{Paint, TEXT_HEADING, TOUCH_TARGET, Theme};
 use tarn_nsh_shared::keys::HardwareKeys;
 
@@ -47,43 +45,11 @@ impl PartialEq for State {
     }
 }
 
-impl<D: Platform> Shell<D> {
-    fn setup_target(&self) -> Option<(store::Id, store::Id)> {
-        self.model.current_space().filter(|s| !s.private).map(|s| (s.space.profile_id, s.space.id))
-    }
-
-    /// Catches the shell up with what a setup action wrote; the Shield level goes through the confirm path.
-    fn follow_setup(&mut self, tabs: TabPlacement, apps: &[usize], follow: &Follow) {
-        if follow.tabs && self.tab_placement != tabs {
-            self.toggle_tabs_on_top();
-        }
-        if follow.theme || follow.prefs {
-            self.apply_theme();
-        }
-        if follow.space {
-            self.model.reload_space(&self.core);
-            self.seed_pin_icons(apps);
-        }
-        for &switch in &follow.privacy {
-            self.set_choice(switch, switch.on(&self.core.disk));
-        }
-    }
-
-    /// Pinned apps show their brand's tile until their first visit stores the site's own icon.
-    fn seed_pin_icons(&mut self, apps: &[usize]) {
-        let Some((profile, _)) = self.setup_target().filter(|(profile, _)| self.core.keeps_records(false, *profile)) else { return };
-        for &ix in apps {
-            let Some(((_, url, colour), slug)) = APPS.get(ix).zip(setup::app_brand(ix)) else { continue };
-            let Some(host) = url::Url::parse(url).ok().and_then(|u| u.host_str().map(str::to_owned)) else { continue };
-            let png = tarn_nsh_shared::brands::tile_svg(slug, *colour)
-                .and_then(|svg| nsh_core::svg::rasterize(svg.as_bytes(), engine::favicon::SIZE).ok())
-                .and_then(|r| engine::favicon::png_from_premultiplied(r.width, r.height, r.pixels));
-            if let Some(png) = png {
-                self.core.disk.seed_favicon(profile, &host, &png).ok();
-            }
-        }
-        self.icons.forget(&(false, profile));
-    }
+/// A pinned app's brand tile as a PNG.
+fn brand_png(slug: &str, colour: u32) -> Option<Vec<u8>> {
+    let svg = tarn_nsh_shared::brands::tile_svg(slug, colour)?;
+    let r = nsh_core::svg::rasterize(svg.as_bytes(), engine::favicon::SIZE).ok()?;
+    engine::favicon::png_from_premultiplied(r.width, r.height, r.pixels)
 }
 
 fn privacy_groups(client: Client) -> impl Iterator<Item = (Group, Vec<(usize, &'static Choice)>)> {
@@ -139,13 +105,13 @@ pub fn watch(ui: Ui) {
     }
 }
 
+pub fn in_intro(ui: Ui) -> bool {
+    ui.screen.get_untracked() == Screen::Setup && ui.setup.with_untracked(|s| s.as_ref().is_some_and(|s| s.intro.is_some()))
+}
+
 /// The system's back during the intro ends only the intro.
-pub fn end_intro(ui: Ui) -> bool {
-    let playing = ui.screen.get_untracked() == Screen::Setup && ui.setup.with_untracked(|s| s.as_ref().is_some_and(|s| s.intro.is_some()));
-    if playing {
-        set_intro(ui, None);
-    }
-    playing
+pub fn end_intro(ui: Ui) {
+    set_intro(ui, None);
 }
 
 /// Close ends setup without a target too, as in a private space.
@@ -174,18 +140,16 @@ fn set_intro(ui: Ui, start: Option<Instant>) {
 fn act(ui: Ui, f: impl FnOnce(&mut State, &Target<HardwareKeys>) -> Follow) {
     let Some(mut state) = ui.setup.get_untracked() else { return };
     let mut follow = Follow::default();
-    let mut malware = None;
     ui.act(|shell| {
         if let Some((profile, space)) = shell.setup_target().filter(|t| *t == (state.flow.profile, state.flow.space)) {
             follow = f(&mut state, &Target { store: &shell.core.disk, keys: &keys(), profile, space, now: browser_core::now() });
-            shell.follow_setup(state.flow.choices.tabs, &state.flow.choices.apps, &follow);
-            malware = follow.privacy.contains(&privacy::BLOCK_DANGEROUS).then(|| shell.sets_change());
+            shell.follow_setup(state.flow.choices.tabs, &state.flow.choices.apps, &follow, brand_png);
+            if follow.privacy.contains(&privacy::BLOCK_DANGEROUS) {
+                shell.sets_switched(shell.sets_change());
+            }
         }
         Vec::new()
     });
-    if let Some(change) = malware {
-        super::filters::sets_switched(ui, change);
-    }
     state.error = follow.error.clone();
     if follow.finished {
         ui.setup.set(None);
@@ -1186,6 +1150,7 @@ fn steps_page(ui: Ui) -> AnyElement {
 mod tests {
     use super::*;
     use crate::data::Memory;
+    use crate::shell::Shell;
 
     #[test]
     fn setup_writes_its_choices_and_the_shell_follows() {
@@ -1197,7 +1162,7 @@ mod tests {
         let mut flow = Flow::new(&Target { store: &shell.core.disk, keys: &keys, profile, space, now: 1 }, Client::Tablet, Vec::new(), false);
         let mut step = |shell: &mut Shell<Memory>, act: &mut dyn FnMut(&mut Flow, &Target<HardwareKeys>) -> Follow| {
             let follow = act(&mut flow, &Target { store: &shell.core.disk, keys: &keys, profile, space, now: 1 });
-            shell.follow_setup(flow.choices.tabs, &flow.choices.apps, &follow);
+            shell.follow_setup(flow.choices.tabs, &flow.choices.apps, &follow, brand_png);
             follow
         };
         step(&mut shell, &mut |f, t| {

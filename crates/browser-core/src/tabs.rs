@@ -107,8 +107,8 @@ pub struct Model {
     pull_request_group: bool,
     /// Loose tabs come before the groups, as the sidebar with the toolbar in it shows them.
     pub loose_first: bool,
-    /// The last space on disk this window left, which closing the private space goes back to; in memory only.
-    left_on_disk: Option<Id>,
+    /// The spaces on disk this window left, the last one first; in memory only.
+    left_on_disk: Vec<Id>,
 }
 
 /// A new profile of the private store at Strict with one space, which keeps nothing.
@@ -162,7 +162,7 @@ impl Model {
             live_unread: HashSet::new(),
             pull_request_group: false,
             loose_first: false,
-            left_on_disk: None,
+            left_on_disk: Vec::new(),
         }
     }
 
@@ -217,7 +217,7 @@ impl Model {
     }
 
     pub fn open_agent_in<D: WebsiteData>(&mut self, core: &Core<D>, profile: Id) -> Option<usize> {
-        let space = core.store(false).create_temporary_space(profile, "Agent", None).ok()?;
+        let space = core.store(false).create_temporary_space(profile, store::AGENT_SPACE, None).ok()?;
         self.agent_profile = Some(profile);
         self.agent_throwaway = false;
         Some(self.confine(core, false, space.id))
@@ -240,10 +240,13 @@ impl Model {
             return None;
         }
         self.confined = None;
-        core.store(true).empty_profile(profile).ok();
-        core.profiles.borrow_mut().remove(&(true, profile));
-        self.reload_spaces(core);
+        self.empty_private(core, profile);
         Some(profile)
+    }
+
+    /// The burner's profile. What still runs in it has to stop before `burn`, after which nothing reaches it.
+    pub fn burner_profile(&self) -> Option<(bool, Id)> {
+        self.burner_profile.map(|id| (true, id))
     }
 
     pub fn burner_tabs<D: WebsiteData>(&self, core: &Core<D>) -> Vec<TabKey> {
@@ -258,10 +261,27 @@ impl Model {
     pub fn burn<D: WebsiteData>(&mut self, core: &Core<D>) -> Option<Id> {
         self.burner = None;
         let profile = self.burner_profile.take()?;
+        self.empty_private(core, profile);
+        Some(profile)
+    }
+
+    /// The index of the space Close Private Space closes: the shown one if it is private, else the first private one.
+    pub fn private_to_close(&self) -> Option<usize> {
+        let closes = |ix: &usize| self.spaces[*ix].private && self.confined.is_none();
+        Some(self.space_ix).filter(|ix| *ix < self.spaces.len()).filter(closes).or_else(|| (0..self.spaces.len()).find(closes))
+    }
+
+    /// Closes the private space's profile with all its spaces, as `burn`: the next private space starts anew.
+    pub fn close_private<D: WebsiteData>(&mut self, core: &Core<D>, profile: Id) {
+        core.burners.borrow_mut().insert(profile);
+        self.empty_private(core, profile);
+        self.closed_tabs.clear_profile(true, profile);
+    }
+
+    fn empty_private<D: WebsiteData>(&mut self, core: &Core<D>, profile: Id) {
         core.store(true).empty_profile(profile).ok();
         core.profiles.borrow_mut().remove(&(true, profile));
         self.reload_spaces(core);
-        Some(profile)
     }
 
     pub fn current_space(&self) -> Option<&SpaceRef> {
@@ -297,6 +317,15 @@ impl Model {
 
     pub fn tab(&self, key: TabKey) -> Option<&Tab> {
         (key.private == self.private()).then(|| self.tabs.iter().find(|t| t.id == key.id))?
+    }
+
+    pub fn tab_mut(&mut self, key: TabKey) -> Option<&mut Tab> {
+        (key.private == self.private()).then(|| self.tabs.iter_mut().find(|t| t.id == key.id))?
+    }
+
+    /// The tab whichever space it is in.
+    pub fn stored_tab<D: WebsiteData>(&self, core: &Core<D>, key: TabKey) -> Option<Tab> {
+        self.tab(key).cloned().or_else(|| core.store(key.private).tab(key.id).ok())
     }
 
     pub fn active_tab(&self) -> Option<&Tab> {
@@ -380,7 +409,9 @@ impl Model {
             return None;
         }
         if let Some(left) = self.current_space().filter(|s| !s.private) {
-            self.left_on_disk = Some(left.space.id);
+            let id = left.space.id;
+            self.left_on_disk.retain(|other| *other != id);
+            self.left_on_disk.insert(0, id);
         }
         self.active = None;
         let from = std::mem::replace(&mut self.space_ix, ix);
@@ -473,11 +504,29 @@ impl Model {
 
     /// The space closing the private space goes back to: the last one on disk this window left.
     pub fn way_back_from_private(&self) -> usize {
-        self.way_back(self.left_on_disk.map(|id| (false, id)))
+        self.way_back(self.left_on_disk.first().map(|id| (false, *id)))
     }
 
-    /// The index of the private space, creating it and its profile when there is none.
+    /// The index of the private space, creating it and its profile, at the current profile's Shield
+    /// level, when there is none.
     pub fn private_space<D: WebsiteData>(&mut self, core: &Core<D>) -> Option<usize> {
+        self.private_space_from(core, self.profile())
+    }
+
+    /// Brings the private space at `ix` up to the Shield level of `from`, the profile it is opened
+    /// from, unless the user set its level; its profile when that raised it.
+    pub fn raise_private<D: WebsiteData>(&self, core: &Core<D>, ix: usize, from: Option<(bool, Id)>) -> Option<Id> {
+        let id = self.spaces.get(ix).filter(|s| s.private)?.space.profile_id;
+        let level = from.and_then(|(private, id)| core.store(private).profile(id).ok())?.shield_level;
+        core.store(true).raise_private_level(id, level).ok().filter(|raised| *raised)?;
+        if let Some(rt) = core.profiles.borrow_mut().get_mut(&(true, id)) {
+            rt.profile.shield_level = level;
+        }
+        Some(id)
+    }
+
+    /// As `private_space`, for a window opened from one that shows the profile `from`.
+    pub fn private_space_from<D: WebsiteData>(&mut self, core: &Core<D>, from: Option<(bool, Id)>) -> Option<usize> {
         if self.confined.is_some() {
             return None;
         }
@@ -488,7 +537,9 @@ impl Model {
         let profile = core.store(true).create_profile("Private", &uuid, true).ok()?;
         core.store(true).create_space(profile.id, "Private", "").ok()?;
         self.reload_spaces(core);
-        Some(self.spaces.iter().position(|s| s.private && Some(s.space.id) != self.burner).unwrap_or(0))
+        let ix = self.spaces.iter().position(|s| s.private && Some(s.space.id) != self.burner).unwrap_or(0);
+        self.raise_private(core, ix, from);
+        Some(ix)
     }
 
     /// The current space's tabs in the order the sidebar lists them.
@@ -618,6 +669,8 @@ impl Model {
     ) -> Option<TabKey> {
         // Before the new row, whose id SQLite may take from a closed unread tab.
         self.unread.retain(|k| core.store(k.private).tab(k.id).is_ok());
+        self.openers.retain(|k, from| [k, from].iter().all(|k| core.store(k.private).tab(k.id).is_ok()));
+        core.link_openers.borrow_mut().retain(|k, _| core.store(k.private).tab(k.id).is_ok());
         let space = self.current_space()?;
         let (private, store) = (space.private, core.store(space.private));
         let tab = store.create_tab(space.space.id, TabKind::Ephemeral, None, url, "").ok()?;
@@ -630,12 +683,35 @@ impl Model {
             Opened::Typed => None,
         };
         store.move_tab_to(tab.id, TabKind::Ephemeral, None, self.insert_index(opened, placement), group.map(Some)).ok();
-        let tabs = &self.tabs;
-        self.openers.retain(|k, _| tabs.iter().any(|t| t.id == k.id && private == k.private));
         if let Opened::Link(opener) = opened {
-            self.openers.insert(key, opener);
+            self.note_opener(key, opener);
         }
         Some(key)
+    }
+
+    /// The tab whose page opened `key`, while this space's tabs know it.
+    pub fn opener(&self, key: TabKey) -> Option<TabKey> {
+        self.openers.get(&key).copied()
+    }
+
+    /// Records that a page in `opener` opened the new tab `key`; `open_tab` does it for a link's tab.
+    pub fn note_opener(&mut self, key: TabKey, opener: TabKey) {
+        self.openers.retain(|k, from| *k != key && *from != key);
+        self.openers.insert(key, opener);
+    }
+
+    /// The tab whose page opened `key`, where this space has it.
+    pub fn opener_here(&self, key: TabKey) -> Option<TabKey> {
+        self.opener(key).filter(|opener| self.tab(*opener).is_some())
+    }
+
+    /// For an unpinned tab a page opened that has nothing left to show, because its page closed
+    /// itself or its first load became a download: the tab to show next, its opener where this space
+    /// has it. `None` for any other tab, which no page may close without the user's Undo.
+    pub fn after_popup<D: WebsiteData>(&self, core: &Core<D>, key: TabKey, previous_first: bool) -> Option<Option<TabKey>> {
+        self.openers.get(&key)?;
+        core.store(key.private).tab(key.id).ok().filter(|t| t.kind == TabKind::Ephemeral)?;
+        Some(self.opener_here(key).or_else(|| self.close_neighbour(key, &[key], previous_first)))
     }
 
     /// Where a new tab goes among the loose unpinned tabs of the current space. With tabs at the
@@ -847,6 +923,14 @@ impl Model {
         self.space_of(core, key).map(store) == self.current_space().map(store)
     }
 
+    /// Whether the menu of text selected in `key`'s page offers to search for it: not at Lockdown,
+    /// nor in a burner, whose one tab the search would replace.
+    pub fn searches_selection<D: WebsiteData>(&self, core: &Core<D>, key: TabKey) -> bool {
+        let url = self.stored_tab(core, key).and_then(|t| Url::parse(&t.url).ok());
+        !self.burner_tabs(core).contains(&key)
+            && self.profile_of(core, key).is_some_and(|id| core.level(key.private, id, url.as_ref()) != Some(ShieldLevel::Lockdown))
+    }
+
     pub fn active_profile<D: WebsiteData>(&self, core: &Core<D>) -> Option<(bool, Id)> {
         let key = self.active?;
         Some((key.private, self.profile_of(core, key)?))
@@ -919,6 +1003,17 @@ impl Model {
         }
         let profile = self.profile_of(core, key);
         self.spaces.iter().enumerate().filter(|(ix, s)| *ix != self.space_ix && holds(s, key, profile)).map(|(ix, _)| ix).collect()
+    }
+
+    /// The space used last before this one that the tab can move to: the one this window left last,
+    /// else the one whose tab was used last. None for a private tab, and never a hidden space.
+    pub fn last_target<D: WebsiteData>(&self, core: &Core<D>, key: TabKey) -> Option<usize> {
+        let mut targets = if key.private { Vec::new() } else { self.move_targets(core, key) };
+        targets.retain(|ix| self.space_shown(*ix));
+        let id = |ix: &usize| self.spaces[*ix].space.id;
+        let left = self.left_on_disk.iter().find_map(|left| targets.iter().copied().find(|ix| id(ix) == *left));
+        let used = |ix: &usize| core.disk.tabs(id(ix)).unwrap_or_default().iter().map(|t| t.last_active).max();
+        left.or_else(|| targets.into_iter().max_by_key(|ix| (used(ix), std::cmp::Reverse(*ix))))
     }
 
     /// Whether the space bar shows the space at `ix`: every space but a hidden one, and the space
@@ -1028,12 +1123,66 @@ fn holds(space: &SpaceRef, key: TabKey, profile: Option<Id>) -> bool {
     space.private == key.private && Some(space.space.profile_id) == profile
 }
 
+/// Set while a tab a page's link opened has shown no page: its first load is that page's (S10),
+/// whose address this is where it is known. Every window reads it, and the tab's row keeps the mark
+/// until `set_link_opener` clears it, so a tab restored or moved is judged the same. A tab that
+/// showed no page and has no mark counts as a link's of no known page.
+pub fn link_opener<D: WebsiteData>(core: &Core<D>, key: TabKey) -> Option<Option<Url>> {
+    let known = core.link_openers.borrow().get(&key).cloned();
+    known.or_else(|| core.store(key.private).opened_by_link(key.id).unwrap_or(true).then_some(None))
+}
+
+/// `None` for a load of the user's own, and once the tab shows a page.
+pub fn set_link_opener<D: WebsiteData>(core: &Core<D>, key: TabKey, from: Option<Option<Url>>) {
+    core.store(key.private).set_opened_by_link(key.id, from.is_some()).ok();
+    let mut openers = core.link_openers.borrow_mut();
+    match from {
+        Some(from) => openers.insert(key, from),
+        None => openers.remove(&key),
+    };
+}
+
+/// Marks the tab's next load as a localhost link of another app that `incoming::app_link` lets
+/// through: a link of no known page that may go to this computer, until `set_link_opener`.
+pub fn set_app_link<D: WebsiteData>(core: &Core<D>, key: TabKey) {
+    set_link_opener(core, key, Some(None));
+    core.store(key.private).set_opened_by_app(key.id).ok();
+}
+
+/// Whether `set_app_link` marked the tab and the setting still allows it.
+pub fn app_link<D: WebsiteData>(core: &Core<D>, key: TabKey) -> bool {
+    core.store(key.private).opened_by_app(key.id).unwrap_or(false) && crate::prefs::LOCALHOST_FROM_APPS.on(&core.disk)
+}
+
 /// Moves a tab to `engine`, or with `None` lets it follow the default; the saved page state
 /// belongs to the old engine, so it goes.
 pub fn set_web_engine<D: WebsiteData>(core: &Core<D>, key: TabKey, engine: Option<WebEngine>) -> Result<(), store::Error> {
     let store = core.store(key.private);
     store.set_tab_web_engine(key.id, engine)?;
     store.set_interaction_state(key.id, None)
+}
+
+/// The largest page state kept, in bytes; a page can grow it with what it hands `pushState`.
+const MAX_PAGE_STATE: usize = 2 << 20;
+
+/// Keeps what the page tells of its history and place, so the tab goes on from there after a sleep,
+/// a close or a restart. `level` is that of the page shown; where it keeps no such state, or the
+/// engine has none or too much, what was kept goes. It also goes once the tab has another address.
+pub fn keep_page_state<D: WebsiteData>(core: &Core<D>, key: TabKey, level: ShieldLevel, state: impl FnOnce() -> Option<Vec<u8>>) {
+    let state = level.policy().save_interaction_state.then(state).flatten().filter(|s| s.len() <= MAX_PAGE_STATE);
+    core.store(key.private).set_interaction_state(key.id, state.as_deref()).ok();
+}
+
+/// Whether a page state may hold `url`. The engine's format is its own, so this looks for the part of
+/// the address every engine writes alike, up to its first query or escaped character.
+pub fn holds_address(state: &[u8], url: &str) -> bool {
+    let end = url.find(|c: char| !c.is_ascii_alphanumeric() && !":/.-_~[]".contains(c)).unwrap_or(url.len());
+    state.windows(end.max(1)).any(|part| part == &url.as_bytes()[..end])
+}
+
+/// What `keep_page_state` kept, where `level` still allows it.
+pub fn kept_page_state<D: WebsiteData>(core: &Core<D>, key: TabKey, level: ShieldLevel) -> Option<Vec<u8>> {
+    level.policy().save_interaction_state.then(|| core.store(key.private).interaction_state(key.id).ok().flatten()).flatten()
 }
 
 /// The engine a tab without a live view opens in: its own or the default, but WebKit for a
@@ -1052,6 +1201,13 @@ pub fn same_page(typed: &Url, open: &str) -> bool {
     let Ok(open) = Url::parse(open) else { return false };
     let key = |u: &Url| u.host_str().map(|h| (h.trim_start_matches("www.").to_ascii_lowercase(), u.port(), u.path().trim_end_matches('/').to_owned()));
     key(typed).is_some() && key(typed) == key(&open)
+}
+
+/// Whether `typed` has a query of its own that `open` does not show, so it asks for another page
+/// even where `same_page` holds.
+pub fn other_query(typed: &Url, open: &str) -> bool {
+    let typed = typed.query().filter(|q| !q.is_empty());
+    typed.is_some() && Url::parse(open).is_ok_and(|open| open.query() != typed)
 }
 
 pub fn switch_detail(space: Option<&str>) -> String {
@@ -1394,6 +1550,21 @@ mod tests {
     }
 
     #[test]
+    fn selected_text_is_not_searched_at_lockdown_or_from_a_burner() {
+        let (_dir, core, mut model) = opened();
+        let profile = model.profile().unwrap().1;
+        core.disk.set_site_override(profile, "bank.test", Some(ShieldLevel::Lockdown)).unwrap();
+        core.open_profile(false, profile, || std::rc::Rc::new(|_| {}));
+        let open = |model: &mut Model, url| model.open_tab(&core, url, None, Opened::Typed, TabPlacement::Top).unwrap();
+        let (tea, bank) = (open(&mut model, "https://tea.test/"), open(&mut model, "https://bank.test/x"));
+        assert!(model.searches_selection(&core, tea) && !model.searches_selection(&core, bank));
+        let ix = model.open_burner(&core).unwrap();
+        model.switch_space(&core, ix).unwrap();
+        let burner = open(&mut model, "https://tea.test/");
+        assert!(!model.searches_selection(&core, burner) && model.searches_selection(&core, tea));
+    }
+
+    #[test]
     fn the_sidebar_lists_chats_only_while_the_profiles_ai_is_on_and_reads_them_again_when_they_change() {
         let (_dir, core, mut model) = opened();
         let profile = model.profile().unwrap().1;
@@ -1531,6 +1702,36 @@ mod tests {
         model.reload_spaces(&core);
         assert!(model.current_space().is_none(), "a deleted space is not read from a stale index");
         assert!(model.switch_space(&core, 9).is_none());
+    }
+
+    #[test]
+    fn a_new_private_space_has_the_level_of_the_profile_it_opens_from() {
+        for level in ShieldLevel::ALL {
+            let (_dir, core, mut model) = opened();
+            let from = model.profile().unwrap().1;
+            core.disk.set_profile_shield_level(from, level).unwrap();
+            let ix = model.private_space(&core).unwrap();
+            let private = model.spaces[ix].space.profile_id;
+            assert_eq!(core.store(true).profile(private).unwrap().shield_level, level);
+            let ix = model.open_burner(&core).unwrap();
+            let burner = model.spaces[ix].space.profile_id;
+            assert_eq!(core.store(true).profile(burner).unwrap().shield_level, ShieldLevel::Strict);
+        }
+    }
+
+    #[test]
+    fn an_open_private_profile_goes_up_with_its_space_and_never_down() {
+        let (_dir, core, mut model) = opened();
+        let from = model.profile().unwrap();
+        let ix = model.private_space(&core).unwrap();
+        let private = model.spaces[ix].space.profile_id;
+        assert_eq!(core.open_profile(true, private, || std::rc::Rc::new(|_| ())), Some(true));
+        assert_eq!(core.level(true, private, None), Some(ShieldLevel::Standard));
+        for level in [ShieldLevel::Lockdown, ShieldLevel::Standard] {
+            core.disk.set_profile_shield_level(from.1, level).unwrap();
+            model.raise_private(&core, ix, Some(from));
+            assert_eq!(core.level(true, private, None), Some(ShieldLevel::Lockdown));
+        }
     }
 
     #[test]
@@ -1768,6 +1969,43 @@ mod tests {
         assert_eq!(tile_row(244., 8., 4), (4, 55.));
         assert_eq!(tile_row(244., 8., 9), (4, 55.), "more tiles than fit keep the grid's columns");
         assert_eq!(tile_row(244., 8., 0), (1, 244.));
+    }
+
+    #[test]
+    fn a_popup_with_nothing_left_to_show_returns_to_its_opener() {
+        let (_dir, core, mut model) = opened();
+        let profile = model.spaces[0].space.profile_id;
+        let tab = |model: &mut Model, opened| {
+            let key = model.open_tab(&core, "https://a.test/", None, opened, TabPlacement::default()).unwrap();
+            model.reload_space(&core);
+            key
+        };
+        let opener = tab(&mut model, Opened::Typed);
+        let other = tab(&mut model, Opened::Typed);
+        let popup = tab(&mut model, Opened::Link(opener));
+        assert_eq!(model.after_popup(&core, popup, false), Some(Some(opener)), "not its neighbour");
+        assert_eq!(model.after_popup(&core, other, false), None, "the user's own tab");
+
+        let adopted = TabKey { private: false, id: core.disk.create_tab(model.spaces[0].space.id, TabKind::Ephemeral, None, "about:blank", "").unwrap().id };
+        model.note_opener(adopted, popup);
+        core.disk.create_space(profile, "B", "").unwrap();
+        model.reload_spaces(&core);
+        model.switch_space(&core, 1).unwrap();
+        tab(&mut model, Opened::Typed);
+        assert_eq!(model.after_popup(&core, adopted, false), Some(None), "known in another space too, where nothing moves");
+
+        model.switch_space(&core, 0).unwrap();
+        core.disk.delete_tab(popup.id).unwrap();
+        model.reload_space(&core);
+        let next = model.after_popup(&core, adopted, false).unwrap();
+        assert_eq!(next, model.close_neighbour(adopted, &[adopted], false), "an opener that is gone leaves the neighbour");
+        tab(&mut model, Opened::Typed);
+        assert_eq!(model.after_popup(&core, adopted, false), None, "a new tab may have taken the opener's id");
+
+        let pinned = tab(&mut model, Opened::Link(opener));
+        core.disk.move_tab(pinned.id, TabKind::Pinned, None, 0).unwrap();
+        model.reload_space(&core);
+        assert_eq!(model.after_popup(&core, pinned, false), None, "a tab the user pinned");
     }
 
     #[test]
@@ -2031,6 +2269,16 @@ mod tests {
     }
 
     #[test]
+    fn a_typed_query_the_open_tab_does_not_show_asks_for_another_page() {
+        let other = |typed: &str, open| other_query(&Url::parse(typed).unwrap(), open);
+        assert!(other("https://example.com/a?x=2", "https://example.com/a?x=1"));
+        assert!(other("https://example.com/a?x=2", "https://example.com/a"));
+        assert!(!other("https://example.com/a?x=1", "https://example.com/a?x=1#top"));
+        assert!(!other("https://example.com/a", "https://example.com/a?x=1"));
+        assert!(!other("https://example.com/a?", "https://example.com/a?x=1"));
+    }
+
+    #[test]
     fn duplicates_keep_the_pinned_then_active_then_latest_tab_per_page() {
         let tab = |id, kind, url: &str, last_active| Tab {
             id,
@@ -2176,6 +2424,28 @@ mod tests {
     }
 
     #[test]
+    fn a_page_is_kept_only_where_its_level_allows_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = TestCore::open(dir.path(), false);
+        let space = core.disk.spaces(core.disk.profiles().unwrap()[0].id).unwrap()[0].id;
+        let id = core.disk.create_tab(space, TabKind::Ephemeral, None, "https://a.test/", "").unwrap().id;
+        let key = TabKey { private: false, id };
+        keep_page_state(&core, key, ShieldLevel::Standard, || Some(vec![7]));
+        assert_eq!(kept_page_state(&core, key, ShieldLevel::Standard), Some(vec![7]));
+        assert_eq!(kept_page_state(&core, key, ShieldLevel::Lockdown), None, "the site moved to Lockdown since");
+        keep_page_state(&core, key, ShieldLevel::Standard, || Some(vec![7; 3 << 20]));
+        assert_eq!(kept_page_state(&core, key, ShieldLevel::Standard), None, "too large to keep");
+        keep_page_state(&core, key, ShieldLevel::Standard, || Some(vec![7]));
+        core.disk.update_tab_page(key.id, "https://a.test/next", "").unwrap();
+        assert_eq!(kept_page_state(&core, key, ShieldLevel::Standard), None, "it is another address's");
+        keep_page_state(&core, key, ShieldLevel::Standard, || Some(vec![7]));
+        core.disk.update_tab_page(key.id, "https://a.test/next", "Title").unwrap();
+        assert!(kept_page_state(&core, key, ShieldLevel::Standard).is_some());
+        keep_page_state(&core, key, ShieldLevel::Lockdown, || unreachable!("never asked for"));
+        assert_eq!(kept_page_state(&core, key, ShieldLevel::Standard), None, "what was kept before is gone too");
+    }
+
+    #[test]
     fn tabs_showing_a_page_skip_the_active_one_and_name_other_spaces() {
         let (_dir, core, mut model) = opened();
         let p = core.disk.profiles().unwrap()[0].id;
@@ -2242,6 +2512,30 @@ mod tests {
     }
 
     #[test]
+    fn a_closed_private_space_leaves_nothing_and_the_next_starts_anew() {
+        let (_dir, core, mut model) = opened();
+        assert_eq!(model.private_to_close(), None);
+        let ix = model.private_space(&core).unwrap();
+        assert_eq!(model.private_to_close(), Some(ix), "also from another space");
+        model.switch_space(&core, ix).unwrap();
+        let profile = model.current_space().unwrap().space.profile_id;
+        let key = model.new_tab(&core, "https://a.test/", None, TabPlacement::Side).unwrap();
+        let store = core.store(true);
+        store.create_space(profile, "Second", "").unwrap();
+        store.add_history_bulk(profile, [("https://a.test/", "A", 1)]).unwrap();
+        store.set_site_zoom(profile, "a.test", Some(1.5)).unwrap();
+        core.open_profile(true, profile, || std::rc::Rc::new(|_| {})).unwrap();
+        model.close_private(&core, profile);
+        assert!(model.current_space().is_none() && model.private_to_close().is_none());
+        assert!(store.spaces(profile).unwrap().is_empty() && store.tab(key.id).is_err());
+        assert!(store.history(profile, 10).unwrap().is_empty() && store.site_zooms(profile).unwrap().is_empty());
+        assert!(!core.profiles.borrow().contains_key(&(true, profile)));
+        assert!(!core.keeps_records(true, profile), "a late download of it is not kept");
+        let next = model.private_space(&core).unwrap();
+        assert!(model.spaces[next].space.profile_id != profile && store.history(model.spaces[next].space.profile_id, 10).unwrap().is_empty());
+    }
+
+    #[test]
     fn the_way_back_is_the_space_left_while_it_is_listed() {
         let (_dir, core, mut model) = opened();
         let profile = core.disk.profiles().unwrap()[0].id;
@@ -2293,6 +2587,59 @@ mod tests {
         core.disk.delete_space(second).unwrap();
         model.reload_spaces(&core);
         assert_eq!(model.way_back_from_private(), first, "a space gone since falls back to the first");
+    }
+
+    #[test]
+    fn a_tab_goes_to_the_space_used_last_before_this_one_and_comes_back_to_its_place() {
+        let (_dir, core, mut model) = opened();
+        let profile = core.disk.profiles().unwrap()[0].id;
+        let home = model.spaces[0].space.id;
+        let folder = core.disk.create_folder(home, None, "Trips").unwrap().id;
+        let tab = |space, kind, folder, name: &str| core.disk.create_tab(space, kind, folder, &format!("https://{name}.test/"), name).unwrap().id;
+        let (held, after) = (tab(home, TabKind::Pinned, Some(folder), "a"), tab(home, TabKind::Pinned, Some(folder), "b"));
+        let key = TabKey { private: false, id: held };
+        model.reload_space(&core);
+        assert_eq!(model.last_target(&core, key), None, "there is no other space");
+        let [second, third] = ["Second", "Third"].map(|name| core.disk.create_space(profile, name, "").unwrap().id);
+        let theirs = core.disk.create_profile("O", "uuid-o", false).unwrap().id;
+        let theirs = core.disk.create_space(theirs, "Theirs", "").unwrap().id;
+        core.disk.touch_tab(tab(third, TabKind::Ephemeral, None, "c"), 5).unwrap();
+        model.reload_spaces(&core);
+        let ix = |model: &Model, id| model.spaces.iter().position(|s| !s.private && s.space.id == id).unwrap();
+        let last = |model: &Model| model.last_target(&core, key).map(|ix| model.spaces[ix].space.id);
+        assert_eq!(last(&model), Some(third), "before any switch the one whose tab was used last");
+        for space in [second, theirs, home] {
+            let ix = ix(&model, space);
+            model.switch_space(&core, ix).unwrap();
+        }
+        assert_eq!(last(&model), Some(second), "not another profile's");
+        core.disk.set_space_hidden(second, true).unwrap();
+        model.reload_spaces(&core);
+        assert_eq!(last(&model), Some(third), "a hidden space is not named");
+        core.disk.set_space_hidden(second, false).unwrap();
+        model.reload_spaces(&core);
+
+        let to = ix(&model, second);
+        let away = crate::undo::Away::of(&model, key, to).unwrap();
+        assert!(model.move_to_space(&core, key, to, "https://a.test/"));
+        model.reload_space(&core);
+        assert!(away.revert(&mut model, &core));
+        assert_eq!(model.tabs.iter().filter(|t| t.folder_id == Some(folder)).map(|t| t.id).collect::<Vec<_>>(), [held, after]);
+        assert!(!away.revert(&mut model, &core), "it is back already");
+        assert!(model.move_to_space(&core, key, to, "https://a.test/"));
+        core.disk.delete_tab(held).unwrap();
+        assert!(!away.revert(&mut model, &core), "closed since");
+
+        let private = model.private_space(&core).unwrap();
+        model.switch_space(&core, private).unwrap();
+        core.store(true).create_space(model.spaces[private].space.profile_id, "Other", "").unwrap();
+        let private = TabKey {
+            private: true,
+            id: core.store(true).create_tab(model.spaces[private].space.id, TabKind::Ephemeral, None, "https://p.test/", "").unwrap().id,
+        };
+        model.reload_spaces(&core);
+        model.reload_space(&core);
+        assert_eq!((model.move_targets(&core, private).len(), model.last_target(&core, private)), (1, None));
     }
 
     #[test]

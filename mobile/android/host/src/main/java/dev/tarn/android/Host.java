@@ -15,6 +15,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.TypedArray;
+import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
 import android.os.Build;
@@ -64,9 +65,12 @@ final class Host {
     private static String pausedText;
     private static int spokenRound;
     private static int spokenAt;
-    private static final int SPEECH_PENDING = 0;
+    private static int spokenLast;
+    /** Runs on the main thread once a text was read to its end. */
+    static Runnable spoken;
+    static final int SPEECH_PENDING = 0;
     private static final int SPEECH_STARTED = 1;
-    private static final int SPEECH_FAILED = 2;
+    static final int SPEECH_FAILED = 2;
     private static volatile int speechState = SPEECH_STARTED;
     /** Request codes of the confirm-credential screen: this bit plus the low bits of its check's number. */
     static final int CONFIRM_OWNER = 0x1000;
@@ -143,9 +147,11 @@ final class Host {
     /** Starts a renderer for the store's profile ahead of its first page, as WebKit keeps a page process ready. */
     @Profile.ExperimentalWarmUpRendererProcess
     static void warmUp(String store) {
-        String name = Stores.profileName(store);
-        if (name == null || name.isEmpty() || !WebViewFeature.isFeatureSupported(WebViewFeature.WARM_UP_RENDERER_PROCESS)) return;
-        ProfileStore.getInstance().getOrCreateProfile(name).warmUpRendererProcess();
+        TarnApp.withEngine(() -> {
+            String name = Stores.profileName(store);
+            if (name == null || name.isEmpty() || !WebViewFeature.isFeatureSupported(WebViewFeature.WARM_UP_RENDERER_PROCESS)) return;
+            ProfileStore.getInstance().getOrCreateProfile(name).warmUpRendererProcess();
+        });
     }
 
     /** Lets the wallpaper show behind the chrome while the Glass design's See-through window is on. */
@@ -233,8 +239,13 @@ final class Host {
         return pressure | (power != null && power.isPowerSaveMode() ? 4 : 0);
     }
 
+    static boolean worldsSupported() {
+        return Extensions.worldsSupported();
+    }
+
+    /** Runs after the pages that leave the store have been rebuilt, which the same command posts. */
     static void wipeStore(String uuid) {
-        MAIN.post(() -> Stores.wipe(app, uuid));
+        MAIN.post(() -> MAIN.post(() -> Stores.wipe(app, uuid)));
     }
 
     /** As {@link #wipeStore}, on the main thread, with the answer. */
@@ -277,11 +288,15 @@ final class Host {
         File source = new File(path);
         File parent = source.getParentFile();
         if (parent == null) return false;
-        File card = new File(new File(new File(app.getCacheDir(), CARD_DIR), parent.getName()), source.getName());
+        // A saved download can be large and is offered from where it is; the provider serves that folder.
+        boolean saved = source.toPath().normalize().startsWith(new File(app.getFilesDir(), "Downloads").toPath());
+        File card = saved ? source : new File(new File(new File(app.getCacheDir(), CARD_DIR), parent.getName()), source.getName());
         Uri uri;
         try {
-            Files.createDirectories(card.getParentFile().toPath());
-            Files.copy(Paths.get(path), card.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            if (!saved) {
+                Files.createDirectories(card.getParentFile().toPath());
+                Files.copy(Paths.get(path), card.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            }
             uri = FileProvider.getUriForFile(app, app.getPackageName() + "." + CARD_DIR, card);
         } catch (IOException | RuntimeException e) {
             return false;
@@ -349,6 +364,7 @@ final class Host {
         for (int at = 0; at < text.length(); ) {
             int end = Math.min(text.length(), at + max);
             if (end < text.length() && Character.isHighSurrogate(text.charAt(end - 1))) end--;
+            spokenLast = at;
             speech.speak(text.substring(at, end), at == 0 ? TextToSpeech.QUEUE_FLUSH : TextToSpeech.QUEUE_ADD, params, "tarn-" + spokenRound + "-" + at);
             at = end;
         }
@@ -388,7 +404,11 @@ final class Host {
         public void onStart(String id) {}
 
         @Override
-        public void onDone(String id) {}
+        public void onDone(String id) {
+            MAIN.post(() -> {
+                if (id.equals("tarn-" + spokenRound + "-" + spokenLast) && pausedText == null && spoken != null) spoken.run();
+            });
+        }
 
         @Override
         public void onError(String id) {}
@@ -507,6 +527,10 @@ final class Host {
         MAIN.post(() -> Stores.release(app, session));
     }
 
+    static void endDownload(String id) {
+        MAIN.post(() -> Downloads.end(id));
+    }
+
     static void openPrivateSpace(String looks) {
         MAIN.post(() -> PrivateSpace.open(app, looks));
     }
@@ -531,6 +555,19 @@ final class Host {
 
     static Object[] post(String url, String[] headers, byte[] body, int stallMs, int totalMs) {
         return Fetch.post(url, headers, body, stallMs, totalMs);
+    }
+
+    static String brandTile(String slug, String color) throws IOException {
+        return app == null ? null : BrandTile.png(app.getAssets(), slug, Color.parseColor(color));
+    }
+
+    /** Where the normal spaces keep their data, in every process. */
+    static String filesDir() {
+        return app == null ? null : app.getFilesDir().getPath();
+    }
+
+    static String cacheDir() {
+        return app == null ? null : app.getCacheDir().getPath();
     }
 
     static String secretGet(String name) throws GeneralSecurityException {
@@ -575,6 +612,11 @@ final class Host {
 
     static void folderWrite(String tree, String name, byte[] bytes) throws IOException {
         Folders.write(tree, name, bytes);
+    }
+
+    /** Called on any thread: the browser has something to take in. */
+    static void wake() {
+        MAIN.post(Browser::wake);
     }
 
     static void onMain(Runnable task) {

@@ -58,6 +58,8 @@ mod window {
                     seen.lock().unwrap().push(path.clone());
                     let body = if path == "/page" {
                         "<title>PAGE</title><p>page</p><script>document.documentElement.dataset.main = typeof (window.chrome && chrome.runtime && chrome.runtime.id); document.documentElement.dataset.browser = typeof window.browser + ':' + (window.browser && Object.getOwnPropertyNames(window.browser).join()) + ':' + typeof window.chrome</script>"
+                    } else if path.starts_with("/steps") {
+                        "<title>STEPS</title><script>history.pushState({}, '', '/stepped')</script>"
                     } else {
                         "<title>OTHER</title><p>other</p>"
                     };
@@ -85,6 +87,7 @@ mod window {
     const MESSAGES: &str = r#"{"name": {"message": "Chrome fixture"}, "greet": {"message": "hello $1"}}"#;
 
     const CONTENT: &str = r#"
+if (location.pathname === "/stepped") chrome.runtime.sendMessage({q: "back"});
 document.title += " injected";
 const r = {};
 const out = document.createElement("pre");
@@ -181,6 +184,7 @@ async function selftest(tabId) {
 }
 chrome.runtime.onMessage.addListener((m, sender, send) => {
   if (m.q === "ping") { send({pong: true, tab: Boolean(sender.tab && sender.tab.id), url: sender.url}); return; }
+  if (m.q === "back") { chrome.tabs.goBack(sender.tab.id); return; }
   if (m.q === "async") { setTimeout(() => send({late: true}), 100); return true; }
   if (m.q === "selftest") { selftest(sender.tab.id).then(send, (e) => send({error: String(e)})); return true; }
   if (m.q === "open-options") { chrome.runtime.openOptionsPage(); send(true); return; }
@@ -289,10 +293,12 @@ chrome.runtime.onConnect.addListener((port) => port.onMessage.addListener((m) =>
         unsafe { window.setReleasedWhenClosed(false) };
         window.makeKeyAndOrderFront(None);
         let host = Host::from_window(&View(window.contentView().unwrap())).unwrap();
-        let sink = Rc::new(|e: Event| {
-            if let Event::Prompt(p) = e {
-                p.decline();
-            }
+        let moved: Rc<RefCell<Vec<String>>> = Rc::default();
+        let heard = moved.clone();
+        let sink = Rc::new(move |e: Event| match e {
+            Event::Prompt(p) => p.decline(),
+            Event::UrlChanged { url, .. } => heard.borrow_mut().push(url.to_string()),
+            _ => {}
         });
         let site_for: engine::SiteFor = Rc::new(|_| Site::new(ShieldLevel::Standard));
         let open = |url: &str| {
@@ -383,6 +389,13 @@ chrome.runtime.onConnect.addListener((port) => port.onMessage.addListener((m) =>
         assert_eq!(lifecycle["installed"], serde_json::json!(["install", "update"]), "runtime.onInstalled fires on update: {r:#}");
         assert_eq!(lifecycle["started"], Value::Null, "runtime.onStartup does not fire on update: {r:#}");
 
+        moved.borrow_mut().clear();
+        let steps = open(&format!("http://127.0.0.1:{port}/steps"));
+        steps.set_visible(true);
+        let back = || moved.borrow().last().is_some_and(|url| url.ends_with("/steps")) && moved.borrow().iter().any(|url| url.ends_with("/stepped"));
+        spin(20.0, &back);
+        assert!(back(), "an extension's Back within a page is reported: {:?}", moved.borrow());
+
         DataStore::wipe_extensions(uuid);
         DataStore::wipe_persistent(uuid);
         window.close();
@@ -398,7 +411,7 @@ chrome.runtime.onConnect.addListener((port) => port.onMessage.addListener((m) =>
     }
 
     fn extension_popup(data: &DataStore, extension: &Extension, granted: &Page) {
-        data.open_extension_popup(extension);
+        data.open_extension_popup(extension, None);
         spin(15.0, &|| granted.results().is_some_and(|r| r["popup"].is_object()));
         let r = granted.results().unwrap();
         println!("popup: {:#}", r["popup"]);

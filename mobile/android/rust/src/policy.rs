@@ -7,7 +7,7 @@ use std::sync::{OnceLock, RwLock};
 use browser_core::site::{Sets, SiteRules};
 
 use engine::content_rules::{self, Request, ResourceKind, RuleList, Verdict};
-use engine::nav_policy::{self, Decision, GateAction, LevelAction, Site, Source};
+use engine::nav_policy::{self, Asked, Decision, GateAction, LevelAction, Site, Source};
 use engine::view_policy;
 use shield::matcher::Matcher;
 use shield::{Category, ShieldLevel};
@@ -101,8 +101,9 @@ pub fn url_host(url: &str) -> Option<String> {
 }
 
 /// The category whose switched-on domain set stops a page load of `url` (`nav_policy::gate`).
-/// A window a page asks for is not `from_shell`: Android keeps no per-site pop-up choices, so
-/// this is `nav_policy::popup_allowed` at its default as well.
+/// A window a page asks for is not `from_shell`: WebView does not say whether the page itself or a
+/// frame in it asked, so a site's "Allow" lifts no list and only its "Block" adds to this
+/// (`popup_allowed`).
 /// `exceptions` is the tab's JSON list of malware hosts the user chose Visit Anyway for.
 pub fn listed(url: &str, from_shell: bool, exceptions: &str) -> Option<Category> {
     let url = Url::parse(url).ok()?;
@@ -112,6 +113,29 @@ pub fn listed(url: &str, from_shell: bool, exceptions: &str) -> Option<Category>
         GateAction::Warn(category) | GateAction::Notice(category) => Some(category),
         GateAction::Allow | GateAction::Cancel => None,
     }
+}
+
+fn site_rules(json: &str) -> SiteRules {
+    let rules = SiteRules::default();
+    rules.set_from_json(&serde_json::from_str(json).unwrap_or_default());
+    rules
+}
+
+/// Whether the filter lists apply to the page `url`: not on a site the user paused blocking for in
+/// `rules`, the tab's `blocking` prop. The built-in rules and the domain sets always do.
+pub fn filtered(url: &str, rules: &str) -> bool {
+    Url::parse(url).map_or(true, |url| site_in(&url, &site_rules(rules)).filtered)
+}
+
+pub fn paused(rules: &str) -> Vec<String> {
+    let mut hosts: Vec<String> = site_rules(rules).paused.take().into_iter().collect();
+    hosts.sort();
+    hosts
+}
+
+/// Whether the user lets the page `opener` open windows at all; `listed` judges where they lead.
+pub fn popup_allowed(opener: &str, rules: &str) -> bool {
+    Url::parse(opener).map_or(true, |url| nav_policy::popup_allowed(site_in(&url, &site_rules(rules)), None))
 }
 
 pub fn hiding_script(url: &str) -> Option<String> {
@@ -144,6 +168,23 @@ pub fn level_action(url: &str, site: i32, view: i32, from_shell: bool) -> i32 {
 
 pub fn remade_level(held: i32, before: i32, now: i32) -> i32 {
     nav_policy::remade_level(level(held), level(before), level(now)) as i32
+}
+
+/// Whether the load the user started with Open Anyway for `allowed` still goes there at `hop`.
+pub fn opened_anyway(allowed: &str, hop: &str) -> bool {
+    let (Ok(allowed), Ok(hop)) = (Url::parse(allowed), Url::parse(hop)) else {
+        return false;
+    };
+    nav_policy::OpenedAnyway::new(allowed).covers(&hop)
+}
+
+pub fn asked(target: &str, get: bool, under_way: Option<(&str, bool)>, displaced: Option<&str>) -> i32 {
+    match nav_policy::asked(target, get, under_way, displaced) {
+        Asked::UnderWay => 0,
+        Asked::Displaced => 1,
+        Asked::Displacing => 2,
+        Asked::Unannounced => 3,
+    }
 }
 
 pub fn into_private_network(target: &str, from: Option<&str>, user_started: bool, level_index: i32) -> bool {
@@ -184,12 +225,13 @@ pub(crate) fn resource_kind(kind: i32) -> ResourceKind {
     kind_names(kind).0
 }
 
-pub fn verdict(url: &str, top: Option<&str>, kind: i32, level_index: i32) -> i32 {
-    verdict_with(builtin(level(level_index)), url, top, kind)
+/// `filtered`: the filter lists apply to the page (`filtered`).
+pub fn verdict(url: &str, top: Option<&str>, kind: i32, level_index: i32, filtered: bool) -> i32 {
+    verdict_with(builtin(level(level_index)), url, top, kind, filtered)
 }
 
 /// `verdict` with `list` in place of the built-in rules of a level.
-pub fn verdict_with(list: &RuleList, url: &str, top: Option<&str>, kind: i32) -> i32 {
+pub fn verdict_with(list: &RuleList, url: &str, top: Option<&str>, kind: i32, filtered: bool) -> i32 {
     let Ok(parsed) = Url::parse(url) else {
         return VERDICT_BLOCK;
     };
@@ -203,7 +245,7 @@ pub fn verdict_with(list: &RuleList, url: &str, top: Option<&str>, kind: i32) ->
     if kind == ResourceKind::Subdocument && nav_policy::gate(listed_category(&parsed), false, false, false) == GateAction::Cancel {
         return VERDICT_BLOCK;
     }
-    if adblock_kind != "main_frame" && filters().is_some_and(|m| m.blocks(url, top.unwrap_or_default(), adblock_kind)) {
+    if filtered && adblock_kind != "main_frame" && filters().is_some_and(|m| m.blocks(url, top.unwrap_or_default(), adblock_kind)) {
         return VERDICT_BLOCK;
     }
     match verdict {
@@ -315,28 +357,44 @@ mod tests {
     }
 
     #[test]
+    fn open_anyway_holds_for_its_host_only() {
+        assert!(opened_anyway("http://192.168.1.1/", "https://192.168.1.1:8443/login"));
+        assert!(!opened_anyway("http://192.168.1.1/", "http://192.168.1.2/"));
+        assert!(!opened_anyway("http://nas.local/", "https://public.test/"));
+        assert!(!opened_anyway("http://nas.local/", "not a url"));
+    }
+
+    #[test]
     fn shield_codes() {
         let public = Some("https://public.test/");
-        assert_eq!(verdict("http://127.0.0.1:8765/pixel", public, IMAGE, 0), VERDICT_BLOCK);
-        assert_eq!(verdict("http://localhost:8765/pixel", public, IMAGE, 0), VERDICT_BLOCK);
-        assert_eq!(verdict("http://localhost:8765/pixel", Some("http://localhost:8765/"), IMAGE, 0), VERDICT_ALLOW);
-        assert_eq!(verdict("http://localhost:8765/", Some("http://localhost:8765/"), MAIN, 0), VERDICT_ALLOW);
-        assert_eq!(verdict("http://example.com/", Some("http://example.com/"), MAIN, 1), VERDICT_MAKE_HTTPS);
-        assert_eq!(verdict("http://example.com/", Some("http://example.com/"), MAIN, 0), VERDICT_ALLOW);
-        assert_eq!(verdict("http://example.com/", None, SUB_FRAME, 7), VERDICT_MAKE_HTTPS);
-        assert_eq!(verdict("not a url", public, IMAGE, 0), VERDICT_BLOCK);
+        assert_eq!(verdict("http://127.0.0.1:8765/pixel", public, IMAGE, 0, true), VERDICT_BLOCK);
+        assert_eq!(verdict("http://localhost:8765/pixel", public, IMAGE, 0, true), VERDICT_BLOCK);
+        assert_eq!(verdict("http://localhost:8765/pixel", Some("http://localhost:8765/"), IMAGE, 0, true), VERDICT_ALLOW);
+        assert_eq!(verdict("http://localhost:8765/", Some("http://localhost:8765/"), MAIN, 0, true), VERDICT_ALLOW);
+        assert_eq!(verdict("http://example.com/", Some("http://example.com/"), MAIN, 1, true), VERDICT_MAKE_HTTPS);
+        assert_eq!(verdict("http://example.com/", Some("http://example.com/"), MAIN, 0, true), VERDICT_ALLOW);
+        assert_eq!(verdict("http://example.com/", None, SUB_FRAME, 7, true), VERDICT_MAKE_HTTPS);
+        assert_eq!(verdict("not a url", public, IMAGE, 0, true), VERDICT_BLOCK);
     }
 
     #[test]
     fn filter_lists_block_subresources_but_not_pages() {
         install_filters(Some(Matcher::new(&["||ads.test^\n"], &[], &[])));
         let page = Some("http://public.test/filter");
-        assert_eq!(verdict("http://ads.test/banner.js", page, SCRIPT, 0), VERDICT_BLOCK);
-        assert_eq!(verdict("http://ads.test/", Some("http://ads.test/"), MAIN, 0), VERDICT_ALLOW, "the navigation gate judges pages");
-        assert_eq!(verdict("http://ok.test/app.js", page, SCRIPT, 0), VERDICT_ALLOW);
+        assert_eq!(verdict("http://ads.test/banner.js", page, SCRIPT, 0, true), VERDICT_BLOCK);
+        assert_eq!(verdict("http://ads.test/", Some("http://ads.test/"), MAIN, 0, true), VERDICT_ALLOW, "the navigation gate judges pages");
+        assert_eq!(verdict("http://ok.test/app.js", page, SCRIPT, 0, true), VERDICT_ALLOW);
+        let paused = r#"{"paused":["public.test"]}"#;
+        assert!(!filtered("http://public.test/filter", paused) && !filtered("https://PUBLIC.test./", paused));
+        assert!(filtered("http://www.public.test/", paused) && filtered("http://ok.test/", paused));
+        assert!(filtered("http://public.test/", "{}") && filtered("http://public.test/", "not json") && filtered("not a url", paused));
+        assert_eq!(verdict("http://ads.test/banner.js", page, SCRIPT, 0, filtered("http://public.test/filter", paused)), VERDICT_ALLOW);
+        assert_eq!(verdict("http://ads.test/banner.js", page, SCRIPT, 0, filtered("http://ok.test/", paused)), VERDICT_BLOCK);
+        assert_eq!(verdict("http://127.0.0.1/pixel", page, IMAGE, 0, false), VERDICT_BLOCK, "a pause opens no private address");
+        assert_eq!(verdict("http://ok.test/", Some("http://ok.test/"), MAIN, 1, false), VERDICT_MAKE_HTTPS, "nor plain HTTP");
         install_filters(Some(Matcher::new(&[], &["||tracker.test^$third-party\n"], &[])));
         assert_eq!(
-            verdict("http://tracker.test/collect", None, FETCH, 0),
+            verdict("http://tracker.test/collect", None, FETCH, 0, true),
             VERDICT_BLOCK,
             "a service worker's request has no top page and counts as third-party"
         );
@@ -348,7 +406,7 @@ mod tests {
         install_filters(Some(Matcher::new(&["##.ad-slot\n"], &[], &[]).only(false, true, true)));
         assert_eq!(hiding_script("https://www.example.test/a"), None, "the ads switch turns element hiding off");
         install_filters(None);
-        assert_eq!(verdict("http://ads.test/banner.js", page, SCRIPT, 0), VERDICT_ALLOW);
+        assert_eq!(verdict("http://ads.test/banner.js", page, SCRIPT, 0, true), VERDICT_ALLOW);
         assert_eq!(hiding_script("https://www.example.test/a"), None);
     }
 
@@ -385,13 +443,23 @@ mod tests {
         assert_eq!(malware("https://ok.test@evil.test/f").as_deref(), Some("evil.test"));
         assert_eq!(malware("https://popup.test/a.zip"), None);
         assert_eq!(malware("not a url"), None);
-        assert_eq!(verdict("https://evil.test/frame", Some("https://ok.test/"), SUB_FRAME, 0), VERDICT_BLOCK);
-        assert_eq!(verdict("https://evil.test/a.png", Some("https://ok.test/"), IMAGE, 0), VERDICT_ALLOW, "lists judge other requests");
+        assert_eq!(verdict("https://evil.test/frame", Some("https://ok.test/"), SUB_FRAME, 0, true), VERDICT_BLOCK);
+        assert_eq!(verdict("https://evil.test/frame", Some("https://ok.test/"), SUB_FRAME, 0, false), VERDICT_BLOCK, "a pause keeps malware out");
+        assert_eq!(verdict("https://evil.test/a.png", Some("https://ok.test/"), IMAGE, 0, true), VERDICT_ALLOW, "lists judge other requests");
         let standard = ShieldLevel::ALL.iter().position(|l| *l == ShieldLevel::Standard).unwrap() as i32;
         assert_eq!(extension_download_url("https://evil.test/a.zip", standard), None, "an extension's download never starts on a list");
         assert!(!extension_download_allowed("https://popup.test/a.zip", standard, standard), "nor follows a hop onto one");
         install_sets(sets, &[]);
         assert_eq!(listed("https://evil.test/x", true, "[]"), None);
+    }
+
+    #[test]
+    fn a_site_the_user_blocks_opens_no_windows() {
+        let rules = r#"{"popups":{"https://shop.test":"block","https://bank.test":"allow"}}"#;
+        assert!(!popup_allowed("https://shop.test/a", rules) && !popup_allowed("https://shop.test./", rules));
+        assert!(popup_allowed("https://shop.test:8443/", rules) && popup_allowed("http://shop.test/", rules), "a choice holds for one origin");
+        assert!(popup_allowed("https://bank.test/", rules) && popup_allowed("https://other.test/", rules));
+        assert!(popup_allowed("https://shop.test/", "{}") && popup_allowed("https://shop.test/", "not json"));
     }
 
     #[test]

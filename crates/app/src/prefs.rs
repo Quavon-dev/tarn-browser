@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: The Tarn contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use browser_core::layout::SIDEBAR_WIDTH_SETTING;
 pub use browser_core::layout::sidebar_open;
 use gpui::{Context, Window};
 use store::Store;
@@ -158,7 +159,7 @@ impl Pref {
             Pref::NightlyUpdates => "nightly_updates",
             Pref::ExtensionsEverySite => "extensions_every_site",
             Pref::ExtensionsBitwarden => "extensions_bitwarden",
-            Pref::HistoryText => "history_text",
+            Pref::HistoryText => browser_core::prefs::HISTORY_TEXT.key,
             Pref::SortDownloads => "sort_downloads",
             Pref::LocalhostFromApps => browser_core::incoming::LOCALHOST_FROM_APPS,
             Pref::Passwords => browser_core::passwords::AUTOFILL.key,
@@ -236,7 +237,6 @@ pub enum Choice {
 }
 
 pub use browser_core::settings::{LIVE_TABS, live_tabs, option_index, sleep_after};
-const SIDEBAR_WIDTH_SETTING: &str = "sidebar_width";
 pub const SIDEBAR_MIN_WIDTH: f32 = 200.;
 pub const SIDEBAR_MAX_WIDTH: f32 = 420.;
 
@@ -245,7 +245,7 @@ pub fn clamp_sidebar_width(width: f32) -> f32 {
 }
 
 pub fn sidebar_width(store: &Store) -> f32 {
-    store.setting(SIDEBAR_WIDTH_SETTING).ok().flatten().and_then(|w| w.parse().ok()).map_or(SIDEBAR_WIDTH, clamp_sidebar_width)
+    store.setting(SIDEBAR_WIDTH_SETTING).ok().flatten().and_then(|w| w.parse().ok()).map_or_else(crate::sidebar::default_width, clamp_sidebar_width)
 }
 
 /// How long an unused tab stays open, in milliseconds; `None` keeps tabs open.
@@ -694,6 +694,7 @@ mod tests {
             (Pref::OriginalLogo, prefs::ORIGINAL_LOGO),
             (Pref::QuickLinks, browser_core::quick_links::SHOW),
             (Pref::Haptics, prefs::HAPTICS),
+            (Pref::HistoryText, prefs::HISTORY_TEXT),
             (Pref::LocalDevtools, browser_core::devtools::LOCAL_PAGES),
             (Pref::SystemScreenshots, browser_core::system_screenshots::SHOW),
         ] {

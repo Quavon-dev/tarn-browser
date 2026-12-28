@@ -12,3 +12,4 @@
 *.jks
 *.keystore
 *.mobileprovision
+/desktop/target

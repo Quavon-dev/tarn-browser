@@ -19,7 +19,6 @@ use super::panels::Notes;
 use super::{Screen, Ui};
 use crate::data::Data;
 use crate::shell::BURNER_PREFIX;
-use crate::theme::Theme;
 
 const OFF_SCREEN: f32 = -20_000.;
 
@@ -256,7 +255,7 @@ fn page(ui: Ui, kind: Kind, run: u64) -> View {
             .prop("levels", move || json!(props.get().map(|p| p.levels)))
             .prop("lists", move || json!(props.get().map(|p| p.lists).unwrap_or_default()))
             .prop("safeBrowsing", move || json!(props.get().is_none_or(|p| p.safe_browsing)))
-            .prop("dark", move || json!(!Theme::is_light()))
+            .prop("dark", move || json!(ui.pages_dark()))
             .prop("load", move || load.get().map_or(Value::Null, |(url, seq, opener)| json!({ "url": url, "seq": seq, "opener": opener })))
             .prop("active", json!(true))
             .on_native_event(move |e: &NativeEvent| event(ui, kind, handle, run, e))

@@ -23,12 +23,16 @@ WebView2 plan and are kept for the security mapping; where they disagree, this s
 - **Sandbox:** CEF ≥ 138 sandboxes children only through its `bootstrap.exe` launcher, so a
   release ships that launcher as `tarn.exe` and Tarn as `tarn.dll` (`crates/app-dll`, a cdylib
   exporting `RunWinMain` that hands the launcher's sandbox information to
-  `engine::chromium::set_sandbox_info`, then runs `app::run`). Every child starts through the
+  `engine::chromium::set_sandbox_info`, then runs `app::run`; `desktop/dll` builds the same DLL
+  around the Rune shell; `packaging/windows/app.conf` names the one that is packaged). Every child starts through the
   launcher too, so renderers and the storage service run at untrusted integrity with a
   restricted token in a job, and the GPU process at low integrity with a restricted token
   (checked on a packaged build). The network service runs at medium integrity without a
   restricted token, as CEF 156 starts it by default. The DLL delay-loads user32, gdi32 and the other
   libraries CEF's own client DLLs delay-load, which a sandboxed child must not load.
+  `libcef.dll` is imported at start, as in v0.1.3, and itself brings `ws2_32` and `dwrite`, and with
+  them `rpcrt4`, into every child. Renderers also hold `combase`, which Chromium loads there itself:
+  a test DLL without that import shows the same.
   `scripts/package-windows.sh` gives the launcher Tarn's manifest (`mt.exe`) and the 8 MiB stack
   (`editbin.exe`). The launcher loads `tarn.dll` only when both have the same signature status:
   both unsigned, or both validly signed with the same certificate (primary signature
@@ -74,6 +78,10 @@ WebView2 plan and are kept for the security mapping; where they disagree, this s
   an empty or portable folder: it replaces the files the zip ships and old runtime files (`*.dll`,
   `*.pak`, `*.bin`), never `Data`, the marker or other files, stops before deleting anything when
   one of them is or holds a link, and refuses any other folder or a drive. `scripts/install-script.test.ps1` runs in the `windows` CI job.
+- **Floating layout:** the sidebar, the tabs on top with the toolbar, the gestures bar and the start
+  page's search, cards and command list are the macOS 26 shapes (`Theme::floats`), on Tarn's drawn
+  glass (`Theme::floats_drawn`). GPUI draws the lake start page as an image and an installed
+  backdrop as a scene below them. The app menu shares one piece of glass with the window buttons.
 - **Window and input:** the toolbar and the settings header are the caption (the hook starts the
   system move; a double click maximizes), with Windows minimize/maximize/close buttons. Pop-ups
   opened without focus (address suggestions, hover cards, peek) stay inactive until clicked,
@@ -363,7 +371,7 @@ If item 1 fails, the fallback is a sidebar in its own WebView2 with the stricter
 - Package: a per-user Inno Setup installer, signed; update payloads additionally carry the
   EdDSA signature checked by the updater (built, §0 "Release").
 - SBOM attached to Windows releases: `Tarn-<tag>-windows-x64.cdx.json`, the crates of
-  `crates/app-dll` for `x86_64-pc-windows-msvc` (built, `docs/release.md`).
+  the DLL that `packaging/windows/app.conf` names, for `x86_64-pc-windows-msvc` (built, `docs/release.md`).
 
 ## 7. Test plan
 
@@ -395,8 +403,15 @@ If item 1 fails, the fallback is a sidebar in its own WebView2 with the stricter
 
 - **Liquid Glass is drawn:** Windows has no counterpart of macOS 26's glass material
   (`NSGlassEffectView`), so Tarn draws Liquid Glass itself (`browser_core::theme::drawn_glass`): a
-  tinted fill with a sheen and light rims, without the system's blur or refraction. Frosted and
+  tinted fill with a sheen and light rims, without the system's blur or refraction, as GPUI's
+  Windows renderer has no pass that blurs what lies beneath. It is the default look. Frosted and
   Clear are not offered there; the clearness slider is.
+
+- **Glass never over a page:** Chromium's page is a child window that covers all GPUI draws, so the
+  sidebar, bars and split headers float beside the page, as on macOS over a Chromium tab, and are
+  see-through only over the start page. A question moves the page down. What must lie over a page is
+  a pop-up window, which GPUI cannot make see-through without DirectComposition (section 0,
+  "Pop-ups"), so its card has an opaque fill.
 
 - **Logo choice and pinned icons:** Settings › Appearance › Logo sets the icon of Tarn's windows and
   their taskbar buttons (`WM_SETICON` and the window class). A pinned taskbar button and the Start
@@ -429,6 +444,14 @@ If item 1 fails, the fallback is a sidebar in its own WebView2 with the stricter
   the same count, so a Windows window keeps three until GPUI lets the count be set.
 - **AppContainer:** may not be feasible with WebView2 and GPUI's DirectX device; then S12 is
   weaker on Windows than on macOS.
+- **Extension servers, a gap:** on Windows an extension's own pages cannot be given servers to read.
+  CEF's allowlist for an origin (`cef_add_cross_origin_whitelist_entry`) reaches the page's process,
+  not Chromium's network service, which decides on every answer, and Chromium lets an origin past its
+  check of local addresses only as a whole, not for one host. Tarn keeps that check on, refuses the
+  extension's request with a notice and offers no servers in Settings.
+- **Spelling in page fields, a gap:** Chromium takes a dictionary from Windows where it has one and
+  downloads one from Google for every other listed language, also when its question to Windows fails.
+  No setting stops only the download, so its spelling check stays off.
 - **Request filtering cost:** `WebResourceRequested` for every request is slower than compiled
   WebKit rules; a slow matcher would hurt page loads.
 - **Chromium's extension system (M8), a gap; Tarn's runtime runs the supported subset.** Every

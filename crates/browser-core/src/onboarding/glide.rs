@@ -21,28 +21,28 @@ pub const NAME_SIZE: f32 = 72.;
 pub const TAGLINE_SIZE: f32 = 17.;
 
 /// The scene is laid out on a stage of this size and scaled to the window by `fit`.
-const W: f32 = 1120.;
-const H: f32 = 700.;
-const COLS: i32 = 176;
-const CW: f32 = W / COLS as f32;
-const RH: f32 = CW * 1.83;
-const ROWS: i32 = 61;
+pub(super) const W: f32 = 1120.;
+pub(super) const H: f32 = 700.;
+pub(super) const COLS: i32 = 176;
+pub(super) const CW: f32 = W / COLS as f32;
+pub(super) const RH: f32 = CW * 1.83;
+pub(super) const ROWS: i32 = 61;
 /// Where the lake meets the mountains at rest.
 const LAKE: f32 = 560.;
 /// The mark's 100 × 100 box over the middle peak at rest, and over the icon at the end.
-const REST: (f32, f32, f32) = (336., 200.4, 448.);
-const ICON: (f32, f32, f32) = (480., 197.5, 160.);
-const NAME_TOP: f32 = 391.5;
-const TAGLINE_TOP: f32 = 477.5;
+pub(super) const REST: (f32, f32, f32) = (336., 200.4, 448.);
+pub(super) const ICON: (f32, f32, f32) = (480., 197.5, 160.);
+pub(super) const NAME_TOP: f32 = 391.5;
+pub(super) const TAGLINE_TOP: f32 = 477.5;
 /// The mark inside its box as the brand mark places it, `scale(1.25) translate(-10 -9) translate(50 49)
 /// scale(.98) translate(-50 -47)`, written as `u = k·x + dx`, `v = k·y + dy`: (k, dx, dy).
 const INSET: (f32, f32, f32) = (1.225, -11.25, -7.575);
 
 /// The table of the range at rest reaches this far left and right, in stage widths, so the far
 /// view still has mountains on both sides.
-const TABLE_LEFT: i32 = -3 * COLS;
-const TABLE_COLS: i32 = 7 * COLS;
-const TABLE_ROWS: i32 = 49;
+pub(super) const TABLE_LEFT: i32 = -3 * COLS;
+pub(super) const TABLE_COLS: i32 = 7 * COLS;
+pub(super) const TABLE_ROWS: i32 = 49;
 
 /// Seconds: the glide, the tilt, the outline, its flight to the icon, the labels and the fade.
 const GLIDE: f32 = 4.8;
@@ -63,16 +63,16 @@ pub struct Palette {
     /// the first frame is painted.
     pub sky: [u32; 2],
     /// The three lights behind the range (RRGGBBAA).
-    glows: [u32; 3],
-    tones: [u32; 4],
+    pub(super) glows: [u32; 3],
+    pub(super) tones: [u32; 4],
     lit: u32,
-    line: u32,
+    pub(super) line: u32,
     /// The shade behind the name and its strongest opacity.
-    hush: (u32, f32),
+    pub(super) hush: (u32, f32),
     pub name: u32,
     pub tagline: u32,
     pub hint: u32,
-    stars: bool,
+    pub(super) stars: bool,
 }
 
 /// The glide on a dark system.
@@ -127,16 +127,16 @@ fn clamp(v: f32) -> f32 {
     v.clamp(0., 1.)
 }
 
-fn phase(s: f32, from: f32, len: f32) -> f32 {
+pub(super) fn phase(s: f32, from: f32, len: f32) -> f32 {
     clamp((s - from) / len)
 }
 
-fn ease_in_out(p: f32) -> f32 {
+pub(super) fn ease_in_out(p: f32) -> f32 {
     if p < 0.5 { 4. * p * p * p } else { 1. - (-2. * p + 2.).powi(3) / 2. }
 }
 
 /// CSS `cubic-bezier(x1, y1, x2, y2)` at `p`.
-fn bezier(x1: f32, y1: f32, x2: f32, y2: f32, p: f32) -> f32 {
+pub(super) fn bezier(x1: f32, y1: f32, x2: f32, y2: f32, p: f32) -> f32 {
     let at = |a: f32, b: f32, u: f32| 3. * a * u * (1. - u).powi(2) + 3. * b * u * u * (1. - u) + u.powi(3);
     let (mut lo, mut hi) = (0., 1.);
     for _ in 0..24 {
@@ -164,13 +164,13 @@ fn flatten(segments: &[[(f32, f32); 4]]) -> Vec<(f32, f32)> {
 }
 
 /// The mark's outline and its wave, in the mark's own units (0 to 100).
-struct Mark {
+pub(super) struct Mark {
     /// The closed outline, clockwise from the summit.
     shape: Vec<(f32, f32)>,
     /// Each side from the summit down to the middle of the bottom.
-    sides: [Vec<(f32, f32)>; 2],
+    pub(super) sides: [Vec<(f32, f32)>; 2],
     /// The wave from the middle outwards, cut where it leaves the shape.
-    waves: [Vec<(f32, f32)>; 2],
+    pub(super) waves: [Vec<(f32, f32)>; 2],
     /// The whole wave from left to right, for the water's edge.
     wave: Vec<(f32, f32)>,
 }
@@ -241,18 +241,18 @@ impl Mark {
 /// A cell of the range at rest: its character, its tone (index into `TONES`) and whether it belongs
 /// to the middle peak, which lights up and fades as the outline takes over.
 #[derive(Clone, Copy)]
-struct Cell {
-    ch: u8,
-    tone: u8,
-    peak: bool,
+pub(super) struct Cell {
+    pub(super) ch: u8,
+    pub(super) tone: u8,
+    pub(super) peak: bool,
 }
 
-struct Scene {
-    mark: Mark,
+pub(super) struct Scene {
+    pub(super) mark: Mark,
     table: Vec<Option<Cell>>,
 }
 
-static SCENE: LazyLock<Scene> = LazyLock::new(Scene::new);
+pub(super) static SCENE: LazyLock<Scene> = LazyLock::new(Scene::new);
 
 /// Builds the scene ahead of time, off the thread that draws it.
 pub fn warm() {
@@ -260,9 +260,15 @@ pub fn warm() {
 }
 
 /// The mark's units at stage point (x, y) when its box is at rest.
-fn to_mark((x, y): (f32, f32)) -> (f32, f32) {
+pub(super) fn to_mark((x, y): (f32, f32)) -> (f32, f32) {
     let (u, v) = ((x - REST.0) / REST.2 * 100., (y - REST.1) / REST.2 * 100.);
     ((u - INSET.1) / INSET.0, (v - INSET.2) / INSET.0)
+}
+
+/// The stage point of the mark's units (x, y) when its box is at `at`.
+pub(super) fn from_mark(at: (f32, f32, f32), (x, y): (f32, f32)) -> (f32, f32) {
+    let (u, v) = (INSET.0 * x + INSET.1, INSET.0 * y + INSET.2);
+    (at.0 + u / 100. * at.2, at.1 + v / 100. * at.2)
 }
 
 const PEAKS: [(f32, f32, f32); 18] = [
@@ -348,7 +354,7 @@ impl Scene {
         Scene { mark, table }
     }
 
-    fn at(&self, x: f32, y: f32) -> Option<Cell> {
+    pub(super) fn at(&self, x: f32, y: f32) -> Option<Cell> {
         let (c, r) = ((x / CW).floor() as i32 - TABLE_LEFT, (y / RH).floor() as i32);
         if !(0..TABLE_COLS).contains(&c) || !(0..TABLE_ROWS).contains(&r) {
             return None;
@@ -360,7 +366,7 @@ impl Scene {
 /// How the stage maps onto a `w` × `h` window: its scale and the window point of its top-left.
 /// The whole stage shows, and the scene runs on past its edges; a tall window crops the sides
 /// rather than shrink the scene below 62% of its height.
-fn fit(w: f32, h: f32) -> (f32, f32, f32) {
+pub(super) fn fit(w: f32, h: f32) -> (f32, f32, f32) {
     let k = (w / W).min(h / H).max(0.62 * h / H);
     (k, (w - W * k) / 2., (h - H * k) / 2.)
 }
@@ -377,7 +383,7 @@ fn camera(s: f32) -> (f32, f32) {
     (scale, HORIZON.0 + (HORIZON.1 - HORIZON.0) * tilt)
 }
 
-fn with_alpha(rgb: u32, a: f32) -> u32 {
+pub(super) fn with_alpha(rgb: u32, a: f32) -> u32 {
     rgb << 8 | (clamp(a) * 255.).round() as u32
 }
 
@@ -478,6 +484,22 @@ fn ascii(palette: &Palette, s: f32, w: f32, h: f32, prims: &mut Vec<Prim>) {
     }
 }
 
+/// The pieces of `line` up to the share `part` of its length.
+pub(super) fn drawn_part(line: &[(f32, f32)], part: f32) -> Vec<[(f32, f32); 2]> {
+    let segments: Vec<f32> = line.windows(2).map(|p| ((p[1].0 - p[0].0).powi(2) + (p[1].1 - p[0].1).powi(2)).sqrt()).collect();
+    let mut left = segments.iter().sum::<f32>() * part;
+    let mut pieces = Vec::new();
+    for (p, len) in line.windows(2).zip(&segments) {
+        if left <= 0. {
+            break;
+        }
+        let u = (left / len).min(1.);
+        pieces.push([p[0], (p[0].0 + u * (p[1].0 - p[0].0), p[0].1 + u * (p[1].1 - p[0].1))]);
+        left -= len;
+    }
+    pieces
+}
+
 fn outline(colour: u32, s: f32, w: f32, h: f32, prims: &mut Vec<Prim>) {
     let opacity = 1. - phase(s, SETTLE, 0.9);
     if s < TRACE || opacity <= 0. {
@@ -486,9 +508,9 @@ fn outline(colour: u32, s: f32, w: f32, h: f32, prims: &mut Vec<Prim>) {
     let mark = &SCENE.mark;
     let (k, ox, oy) = fit(w, h);
     let (bx, by, side) = mark_box(s);
-    let place = |(x, y): (f32, f32)| {
-        let (u, v) = (INSET.0 * x + INSET.1, INSET.0 * y + INSET.2);
-        (ox + (bx + u / 100. * side) * k, oy + (by + v / 100. * side) * k)
+    let place = |p: (f32, f32)| {
+        let (x, y) = from_mark((bx, by, side), p);
+        (ox + x * k, oy + y * k)
     };
     let core = 0.32 * INSET.0 * side / 100. * k;
     let drawn = bezier(0.55, 0., 0.35, 1., phase(s, TRACE, 1.3));
@@ -496,16 +518,8 @@ fn outline(colour: u32, s: f32, w: f32, h: f32, prims: &mut Vec<Prim>) {
     let lines: Vec<(&Vec<(f32, f32)>, f32)> = mark.sides.iter().map(|l| (l, drawn)).chain(mark.waves.iter().map(|l| (l, wave))).collect();
     for (width, alpha) in [(core * 7., 0.08), (core * 3.5, 0.18), (core, 1.)] {
         for (line, part) in &lines {
-            let segments: Vec<f32> = line.windows(2).map(|p| ((p[1].0 - p[0].0).powi(2) + (p[1].1 - p[0].1).powi(2)).sqrt()).collect();
-            let mut left = segments.iter().sum::<f32>() * part;
-            for (p, len) in line.windows(2).zip(&segments) {
-                if left <= 0. {
-                    break;
-                }
-                let u = (left / len).min(1.);
-                let to = (p[0].0 + u * (p[1].0 - p[0].0), p[0].1 + u * (p[1].1 - p[0].1));
-                prims.push(Prim::Line { from: place(p[0]), to: place(to), width, color: with_alpha(colour, alpha * opacity) });
-                left -= len;
+            for [from, to] in drawn_part(line, *part) {
+                prims.push(Prim::Line { from: place(from), to: place(to), width, color: with_alpha(colour, alpha * opacity) });
             }
         }
     }

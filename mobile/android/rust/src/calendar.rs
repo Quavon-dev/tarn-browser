@@ -20,14 +20,10 @@ pub fn access() -> Access {
 }
 
 /// Shows the system's prompt and waits for the answer; called off the main thread.
-pub fn request(done: Box<dyn FnOnce(bool) + Send>) {
-    if crate::host::call_int("askCalendar") != Some(1) {
-        return done(false);
-    }
-    loop {
-        match crate::host::call_int("calendarAnswer") {
-            Some(0) => std::thread::sleep(POLL),
-            answer => return done(answer == Some(1)),
+pub fn ask() {
+    if crate::host::call_int("askCalendar") == Some(1) {
+        while crate::host::call_int("calendarAnswer") == Some(0) {
+            std::thread::sleep(POLL);
         }
     }
 }

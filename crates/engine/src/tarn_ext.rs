@@ -195,6 +195,9 @@ pub type MenuGroup = (String, String, Vec<MenuEntry>);
 /// Asked synchronously as a page's context menu opens: what the installs add there.
 pub type ExtensionMenu = Rc<dyn Fn(&MenuContext) -> Vec<MenuGroup>>;
 
+/// Every entry for the page at an address, as `PageMenu::to_json` of the core writes them.
+pub type PageEntries = Rc<dyn Fn(&Url) -> Value>;
+
 /// Whether entry `at` of `entries` holds the entries after it: a submenu rather than a choice.
 pub fn has_children(entries: &[MenuEntry], at: usize) -> bool {
     entries.get(at + 1).is_some_and(|next| entries.get(at).is_some_and(|e| next.depth > e.depth))
@@ -255,6 +258,9 @@ pub trait ExtensionView {
     fn set_extension_gate(&self, gate: Gate);
     /// The view's page context menu adds what `menu` lists; a choice is `Event::ExtensionMenu`.
     fn set_extension_menu(&self, menu: ExtensionMenu);
+    /// As `set_extension_menu` for a view that cannot ask as its menu opens: what every
+    /// entry of the page is made from.
+    fn set_page_menu(&self, _: PageEntries) {}
     fn add_extension_scripts(&self, scripts: Rc<WorldScripts>);
     fn remove_extension_scripts(&self, world: &World);
     /// `None`: every frame of the view where the world runs.

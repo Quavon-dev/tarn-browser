@@ -49,11 +49,11 @@ fn phone_snippets_assistant_tabs_capture_and_density() {
     });
     app.wait_for("label:Menu").unwrap();
     assert!(passes.load(std::sync::atomic::Ordering::Relaxed), "an address suggestion takes the first tap while the keyboard is up");
-    app.wait_for("label:Get started").unwrap();
+    app.wait_for("label:Get Started").unwrap();
     if app.screen().matches("label:Skip Intro").unwrap() {
         app.press("label:Skip Intro").unwrap();
     }
-    app.press("label:Get started").unwrap();
+    app.press("label:Get Started").unwrap();
     app.wait_for("label:Skip").unwrap();
     app.press("label:Skip").unwrap();
     assert!(!app.screen().matches("label:Play").unwrap(), "no mini-player without media");

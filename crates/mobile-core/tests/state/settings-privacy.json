@@ -1,0 +1,99 @@
+{
+  "blocks": [
+    {
+      "note": "Standard removes tracking parameters from addresses you open and blocks requests to your private network. Strict adds HTTPS-only. Lockdown also turns JavaScript off and keeps website data in memory.",
+      "rows": [
+        {
+          "key": "level",
+          "kind": "choice",
+          "label": "Shield level",
+          "note": "Trackers blocked, links cleaned",
+          "options": [
+            {
+              "call": {
+                "do": "choose",
+                "key": "level",
+                "level": "standard"
+              },
+              "chosen": true,
+              "label": "Standard"
+            },
+            {
+              "call": {
+                "do": "choose",
+                "key": "level",
+                "level": "strict"
+              },
+              "chosen": false,
+              "label": "Strict"
+            },
+            {
+              "call": {
+                "do": "choose",
+                "key": "level",
+                "level": "lockdown"
+              },
+              "chosen": false,
+              "label": "Lockdown"
+            }
+          ],
+          "words": "protection"
+        }
+      ],
+      "title": null
+    },
+    {
+      "note": null,
+      "rows": [
+        {
+          "glyph": "shield-check",
+          "key": "blocking",
+          "kind": "open",
+          "label": "Blocking",
+          "note": "6 of 7 kinds of blocking on.",
+          "opens": "blocking",
+          "value": null
+        },
+        {
+          "glyph": "globe",
+          "key": "sites",
+          "kind": "open",
+          "label": "Sites",
+          "note": "Nothing set for a site yet.",
+          "opens": "sites",
+          "value": null
+        },
+        {
+          "glyph": "link",
+          "key": "connections",
+          "kind": "open",
+          "label": "Connections Tarn makes",
+          "note": "Requests Tarn makes on its own.",
+          "opens": "connections",
+          "value": null
+        }
+      ],
+      "title": null
+    },
+    {
+      "note": null,
+      "rows": [
+        {
+          "call": {
+            "act": "clearData",
+            "do": "setting"
+          },
+          "glyph": "trash",
+          "key": "clear",
+          "kind": "open",
+          "label": "Clear Browsing Data…",
+          "note": null
+        }
+      ],
+      "title": "Your data"
+    }
+  ],
+  "id": "privacy",
+  "message": null,
+  "title": "Privacy & Shield"
+}

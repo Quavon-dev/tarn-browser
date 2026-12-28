@@ -1,0 +1,78 @@
+{
+  "blocks": [
+    {
+      "note": "Spaces, folders, pinned tabs, tiles, bookmarks and Shield levels sync through a folder that iCloud Drive, Google Drive, Dropbox, OneDrive or Syncthing keeps in sync. Each device writes one file there, encrypted with your passphrase; Tarn itself connects to nobody. The folder's provider sees an encrypted file per device, its size and when it changes.",
+      "rows": [
+        {
+          "acts": [
+            {
+              "call": {
+                "act": "pickSyncFolder",
+                "do": "setting"
+              },
+              "label": "Choose Folder…"
+            }
+          ],
+          "detail": "No folder chosen",
+          "key": "folder",
+          "kind": "item",
+          "label": "Sync Personal",
+          "note": null
+        },
+        {
+          "acts": [
+            {
+              "call": {
+                "act": "syncOn",
+                "do": "setting",
+                "join": true
+              },
+              "enabled": true,
+              "label": "Join"
+            },
+            {
+              "call": {
+                "act": "syncOn",
+                "do": "setting",
+                "join": false
+              },
+              "enabled": true,
+              "label": "Start New",
+              "main": true
+            }
+          ],
+          "draft": "syncOn",
+          "fields": [
+            {
+              "hint": "",
+              "label": "Passphrase",
+              "name": "passphrase",
+              "secret": true,
+              "value": ""
+            },
+            {
+              "hint": "",
+              "label": "Passphrase again, for a new sync set",
+              "name": "again",
+              "secret": true,
+              "value": ""
+            }
+          ],
+          "key": "syncOn",
+          "kind": "form",
+          "label": null,
+          "note": "Join a set another device made in this folder with its passphrase."
+        }
+      ],
+      "title": null
+    },
+    {
+      "note": "History, passwords, cookies, site data and private spaces never sync. The passphrase is not stored; the key made from it stays on this device.",
+      "rows": [],
+      "title": null
+    }
+  ],
+  "id": "sync",
+  "message": null,
+  "title": "Sync"
+}

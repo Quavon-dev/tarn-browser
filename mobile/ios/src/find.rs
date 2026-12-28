@@ -5,7 +5,6 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use engine::page_scripts::FIND_COUNT_MAX;
-use nsh_platform_ios::ComponentContext;
 use objc2::rc::{Retained, Weak};
 use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
@@ -13,6 +12,7 @@ use objc2_foundation::{NSArray, NSObject, NSOrderedSet, NSString, NSStringCompar
 use objc2_ui_kit::{UITextRange, UITextSearchAggregator, UITextSearchFoundTextStyle, UITextSearchMatchMethod, UITextSearchOptions};
 use serde_json::json;
 
+use crate::host::PageContext;
 use crate::webkit::WebView;
 
 /// The running find: its text, the matches in the order WebKit reports them, and the current one.
@@ -29,7 +29,7 @@ impl Find {
     /// Marks every match of `text` and moves to the next (or previous) one through WebKit's
     /// `UITextSearching`, which draws the marks outside the page's reach; `found` reports how many
     /// there are and which one is current.
-    pub fn find(self: &Rc<Self>, web: &WebView, context: &ComponentContext, text: &str, backwards: bool) {
+    pub fn find(self: &Rc<Self>, web: &WebView, context: &PageContext, text: &str, backwards: bool) {
         if text.is_empty() {
             self.clear(web);
             return;
@@ -91,7 +91,7 @@ impl Find {
         running
     }
 
-    fn show(&self, web: &WebView, context: &ComponentContext, at: usize) {
+    fn show(&self, web: &WebView, context: &PageContext, at: usize) {
         let ranges = self.ranges.borrow();
         let Some(range) = ranges.get(at) else { return context.emit("found", json!({ "matched": 0 })) };
         if let Some(old) = ranges.get(self.at.get()) {

@@ -11,6 +11,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use crate::bundle::{self, BundleError, MANIFEST, MAX_MANIFEST_BYTES, SIGNATURE, VerifiedBundle};
+use crate::update::Update;
 
 /// A downloaded bundle older than this is refused, so a replayed old bundle cannot be a first install.
 pub const MAX_AGE_SECS: u64 = 30 * 86_400;
@@ -18,6 +19,10 @@ pub const MAX_AGE_SECS: u64 = 30 * 86_400;
 pub const MAX_SKEW_SECS: u64 = 86_400;
 const STATE: &str = "state.json";
 const BUNDLE: &str = "bundle";
+/// A newer bundle, until every group is compiled.
+const WAITING: &str = "bundle.next";
+/// The bundle before the last one, which outlives only a `write` that was cut short.
+const OLD: &str = "bundle.old";
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct State {
@@ -28,6 +33,24 @@ pub struct State {
     /// Per rule-list group (`ads`, `cosmetic`, ...), the compiled lists WebKit keeps.
     #[serde(default)]
     pub compiled: BTreeMap<String, Stored>,
+    /// Per group, what the engine last refused to compile.
+    #[serde(default)]
+    pub refused: BTreeMap<String, Refused>,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Refused {
+    pub fingerprint: String,
+    /// How many starts in a row.
+    pub starts: u32,
+}
+
+impl State {
+    /// Whether pages go without waiting for the group: refused at two starts in a row, so not by a
+    /// passing failure such as a full disk.
+    pub fn given_up(&self, group: &str, key: &str) -> bool {
+        self.refused.get(group).is_some_and(|r| r.fingerprint == key && r.starts >= 2)
+    }
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -79,7 +102,7 @@ fn read_file(path: &Path, max: u64) -> Option<Vec<u8>> {
 
 /// After a crash between the two renames in `write`, only `bundle.old` holds a bundle.
 fn restore_interrupted(dir: &Path) {
-    let old = dir.join("bundle.old");
+    let old = dir.join(OLD);
     if !dir.join(BUNDLE).exists() && old.exists() {
         fs::rename(old, dir.join(BUNDLE)).ok();
     }
@@ -87,46 +110,95 @@ fn restore_interrupted(dir: &Path) {
 
 /// The cached bundle, verified again so a modified cache is never compiled, and refused when older
 /// than the version `state.json` records. That file is not signed: the floor stops a cache swapped
-/// for an older signed bundle, not a process that can also rewrite the state.
+/// for an older signed bundle, not a process that can also rewrite the state. Another process may
+/// read while the one that keeps the cache writes.
 pub fn read(dir: &Path, public_key: &[u8; 32]) -> Result<VerifiedBundle, BundleError> {
-    restore_interrupted(dir);
     let floor = load_state(dir).version;
-    let dir = dir.join(BUNDLE);
+    Ok(verified(&dir.join(if dir.join(BUNDLE).exists() { BUNDLE } else { OLD }), public_key, floor.map(|v| v.saturating_sub(1)))?.bundle)
+}
+
+fn verified(dir: &Path, public_key: &[u8; 32], last: Option<u64>) -> Result<Update, BundleError> {
     let manifest = read_file(&dir.join(MANIFEST), MAX_MANIFEST_BYTES as u64).ok_or(BundleError::Missing(MANIFEST.into()))?;
     let signature = read_file(&dir.join(SIGNATURE), 64).ok_or(BundleError::Missing(SIGNATURE.into()))?;
-    bundle::verify(&manifest, &signature, &|name, size| read_file(&dir.join(name), size.saturating_add(1)), public_key, floor.map(|v| v.saturating_sub(1)))
+    let bundle = bundle::verify(&manifest, &signature, &|name, size| read_file(&dir.join(name), size.saturating_add(1)), public_key, last)?;
+    Ok(Update { manifest, signature, bundle })
+}
+
+/// The bundle `write_waiting` left, checked as a download is: newer than `last` and not too old.
+pub fn read_waiting(dir: &Path, public_key: &[u8; 32], last: Option<u64>, now: u64) -> Result<Update, BundleError> {
+    let update = verified(&dir.join(WAITING), public_key, last)?;
+    check_age(update.bundle.version, now)?;
+    Ok(update)
+}
+
+pub fn write_waiting(dir: &Path, update: &Update) -> io::Result<()> {
+    write_files(dir, &update.manifest, &update.signature, &update.bundle)?;
+    drop_waiting(dir);
+    fs::rename(dir.join("bundle.new"), dir.join(WAITING))
+}
+
+pub fn drop_waiting(dir: &Path) {
+    fs::remove_dir_all(dir.join(WAITING)).ok();
+}
+
+/// The waiting bundle takes the place of the installed one.
+pub fn promote(dir: &Path) -> io::Result<()> {
+    restore_interrupted(dir);
+    replace(dir, WAITING)
 }
 
 /// Replaces the cached bundle; after a crash `read` finds either the old or the new one.
 pub fn write(dir: &Path, manifest: &[u8], signature: &[u8], verified: &VerifiedBundle) -> io::Result<()> {
     restore_interrupted(dir);
+    write_files(dir, manifest, signature, verified)?;
+    replace(dir, "bundle.new")
+}
+
+fn write_files(dir: &Path, manifest: &[u8], signature: &[u8], verified: &VerifiedBundle) -> io::Result<()> {
     let new = dir.join("bundle.new");
-    let old = dir.join("bundle.old");
-    for stale in [&new, &old] {
-        if stale.exists() {
-            fs::remove_dir_all(stale)?;
-        }
+    if new.exists() {
+        fs::remove_dir_all(&new)?;
     }
     fs::create_dir_all(&new)?;
     for list in &verified.lists {
         fs::write(new.join(&list.name), &list.data)?;
     }
     fs::write(new.join(SIGNATURE), signature)?;
-    fs::write(new.join(MANIFEST), manifest)?;
-    let current = dir.join(BUNDLE);
+    fs::write(new.join(MANIFEST), manifest)
+}
+
+fn replace(dir: &Path, new: &str) -> io::Result<()> {
+    let (new, current, old) = (dir.join(new), dir.join(BUNDLE), dir.join(OLD));
+    if old.exists() {
+        fs::remove_dir_all(&old)?;
+    }
     if current.exists() {
         fs::rename(&current, &old)?;
     }
     fs::rename(&new, &current)?;
-    if old.exists() {
-        fs::remove_dir_all(&old)?;
-    }
+    fs::remove_dir_all(&old).ok();
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_bundle_in_place_counts_even_if_the_older_one_cannot_be_deleted() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let locked = dir.path().join("bundle/locked");
+        fs::create_dir_all(&locked).unwrap();
+        fs::write(locked.join("a"), b"old").unwrap();
+        fs::create_dir(dir.path().join(WAITING)).unwrap();
+        fs::write(dir.path().join(WAITING).join("b"), b"new").unwrap();
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o500)).unwrap();
+        let promoted = promote(dir.path());
+        fs::set_permissions(dir.path().join("bundle.old/locked"), fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(promoted.is_ok() && dir.path().join("bundle/b").exists(), "{promoted:?}");
+    }
     use crate::bundle::{FORMAT, Kind, ListEntry, Manifest, VerifiedList, sha256_hex};
     use ed25519_dalek::{Signer, SigningKey};
 
@@ -179,6 +251,17 @@ mod tests {
     }
 
     #[test]
+    fn reading_changes_nothing_on_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let pk = store(dir.path(), 5);
+        fs::rename(dir.path().join("bundle"), dir.path().join("bundle.old")).unwrap();
+        assert_eq!(read(dir.path(), &pk).unwrap().version, 5);
+        assert!(dir.path().join("bundle.old").exists() && !dir.path().join("bundle").exists());
+        store(dir.path(), 6);
+        assert_eq!(read(dir.path(), &pk).unwrap().version, 6);
+    }
+
+    #[test]
     fn tampered_cache_is_rejected() {
         let dir = tempfile::tempdir().unwrap();
         let pk = store(dir.path(), 5);
@@ -206,7 +289,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(load_state(dir.path()), State::default());
         let compiled = BTreeMap::from([("ads".to_owned(), Stored { fingerprint: "ab".into(), chunks: 2 })]);
-        let state = State { version: Some(5), checked: 9, created: "2026-11-12T00:00:00Z".into(), compiled };
+        let state = State {
+            version: Some(5),
+            checked: 9,
+            created: "2026-11-12T00:00:00Z".into(),
+            compiled,
+            refused: BTreeMap::from([("malware".to_owned(), Refused { fingerprint: "cd".into(), starts: 1 })]),
+        };
         save_state(dir.path(), &state).unwrap();
         assert_eq!(load_state(dir.path()), state);
         fs::write(dir.path().join(STATE), b"{").unwrap();

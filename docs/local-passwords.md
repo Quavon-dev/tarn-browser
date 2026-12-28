@@ -1,13 +1,18 @@
 # Local password suggestions for WebKit on macOS
 
 Enable **Settings › Protection › Passwords › AutoFill
-passwords** in a saved profile. Click a username or password field, or focus one and run **Fill
+passwords** in a saved profile (**Settings › Privacy & Shield** in the Rune desktop shell). The switch
+holds for every saved profile; each has its own logins. Click a username or password field, or focus one and run **Fill
 Password…** from the command palette, choose a login and approve
 with Touch ID or the Mac login password. The menu's fill and corner radius follow the
 browser theme; its font sizes are fixed, and its text, icons and highlight keep Tarn's fixed
 security colours. The editor and file chooser use AppKit. A new-password field offers the
 site's saved logins and generation. For a manually typed login use **Add a login…** or
 **Manage…**.
+
+In the Rune desktop shell each window and each pane of split view shows its own picker, and **Fill
+Password…** goes to the pane used last. It is in the Edit menu there too. A space with its own sign-ins
+uses the logins of its profile. Link previews and mini windows offer none until they are kept as a tab.
 
 ## Data flow and limits
 

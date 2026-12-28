@@ -9,7 +9,6 @@ use std::rc::{Rc, Weak};
 
 use block2::{DynBlock, RcBlock};
 use engine::tarn_ext::SCHEME;
-use nsh_platform_ios::{ComponentContext, Components, NativeComponent};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject};
 use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
@@ -26,6 +25,7 @@ use url::Url;
 
 use crate::data::{StoreKind, store_kind};
 use crate::ext_scripts::{HANDLER, MESSAGE, PAGE_FAILED, POPUP_SIZE, POST, SERVERS, page_script};
+use crate::host::{PageContext, PageHost};
 use crate::webkit::WebView;
 use crate::{stores, tarn_ext};
 
@@ -56,7 +56,7 @@ type Servers = (Option<String>, Vec<String>);
 
 pub(crate) struct Page {
     mtm: MainThreadMarker,
-    context: ComponentContext,
+    context: PageContext,
     root: Retained<UIView>,
     props: RefCell<Props>,
     built: RefCell<Option<Built>>,
@@ -472,9 +472,9 @@ impl SchemeHandler {
     }
 }
 
-struct TarnExtPage(Rc<Page>);
+pub(crate) struct TarnExtPage(Rc<Page>);
 
-impl NativeComponent for TarnExtPage {
+impl PageHost for TarnExtPage {
     fn view(&self) -> &UIView {
         &self.0.root
     }
@@ -517,27 +517,24 @@ impl Drop for TarnExtPage {
     }
 }
 
-pub fn register(components: &Components) {
-    components.register(
-        "tarn.extpage",
-        Rc::new(|context: ComponentContext| -> Box<dyn NativeComponent> {
-            let mtm = MainThreadMarker::new().expect("components are made on the main thread");
-            let page = Rc::new(Page {
-                mtm,
-                context,
-                root: UIView::new(mtm),
-                props: RefCell::new(Props::default()),
-                built: RefCell::new(None),
-                compiling: Cell::new(false),
-                groups: RefCell::default(),
-                servers: RefCell::default(),
-                changes: Cell::new(0),
-                attached: Cell::new(0),
-                pending: RefCell::default(),
-                held: RefCell::default(),
-            });
-            PAGES.with_borrow_mut(|p| p.push(Rc::downgrade(&page)));
-            Box::new(TarnExtPage(page))
-        }),
-    );
+impl TarnExtPage {
+    pub(crate) fn new(context: PageContext) -> Self {
+        let mtm = MainThreadMarker::new().expect("pages are made on the main thread");
+        let page = Rc::new(Page {
+            mtm,
+            context,
+            root: UIView::new(mtm),
+            props: RefCell::new(Props::default()),
+            built: RefCell::new(None),
+            compiling: Cell::new(false),
+            groups: RefCell::default(),
+            servers: RefCell::default(),
+            changes: Cell::new(0),
+            attached: Cell::new(0),
+            pending: RefCell::default(),
+            held: RefCell::default(),
+        });
+        PAGES.with_borrow_mut(|p| p.push(Rc::downgrade(&page)));
+        TarnExtPage(page)
+    }
 }

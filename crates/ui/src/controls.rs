@@ -141,12 +141,21 @@ pub fn select<T: Clone + PartialEq + 'static>(
 
 /// A button on a security surface (prompts, banners, blocking pages), in colours no theme sets.
 pub fn secure_button(id: impl Into<ElementId>, text: impl Into<SharedString>, primary: bool) -> Stateful<Div> {
+    secure_pill(id, text, primary, BUTTON_HEIGHT)
+}
+
+/// `secure_button` as tall as the answers of a question's card.
+pub fn secure_answer(id: impl Into<ElementId>, text: impl Into<SharedString>, primary: bool) -> Stateful<Div> {
+    secure_pill(id, text, primary, 36.).justify_center()
+}
+
+fn secure_pill(id: impl Into<ElementId>, text: impl Into<SharedString>, primary: bool, height: f32) -> Stateful<Div> {
     let colors = if primary { (Secure::accent(), Theme::on_accent()) } else { (Secure::control(), Secure::text()) };
     pill(
         id,
         None,
         text.into().into_any_element(),
-        BUTTON_HEIGHT,
+        height,
         (primary, true, false),
         (colors.0, Secure::ring(), Secure::lit(), colors.1),
         (Secure::hover(), Secure::pressed()),
@@ -500,18 +509,21 @@ pub fn sliding_switch(id: impl Into<ElementId>, on: bool) -> gpui::AnyElement {
 /// `sliding_switch` while pressed `held` (0 to 1): the knob stretches toward the side it will
 /// move to, and springs across once released.
 fn held_switch(id: impl Into<ElementId>, on: bool, held: f32) -> gpui::AnyElement {
-    let track = div().relative().w(px(34.)).h(px(20.)).flex_none().rounded_full();
+    let on_sheet = crate::theme::glass_ink().is_some();
+    let (width, height) = if on_sheet { (38., 23.) } else { (34., 20.) };
+    let grip = height - 4.;
+    let track = div().relative().w(px(width)).h(px(height)).flex_none().rounded_full();
     let stretch = if crate::motion::reduced() { 0. } else { crate::motion::KNOB_STRETCH * held };
     crate::motion::transition(id, on as u8 as f32, crate::motion::SLIDE_TO, track, move |track, t| {
-        let track = match Theme::glass_on() {
+        let track = match Theme::glass_on() && crate::theme::glass_ink().is_none() {
             true => crate::glass::tinted(track, 10., Theme::switch_off())
                 .children(off_over_liquid(1. - t))
                 .child(div().absolute().inset_0().rounded_full().bg(Theme::accent_text()).opacity(t)),
-            false => track.bg(crate::motion::mix(Theme::switch_off(), Theme::accent_text(), t)),
+            false => track.bg(crate::motion::mix(if on_sheet { Theme::flat(0.16) } else { Theme::switch_off() }, Theme::accent_text(), t)),
         };
         track
-            .child(well_top(11.).opacity(1. - t))
-            .child(knob(Theme::on_accent()).absolute().top(px(2.)).left(px(2. + (14. - stretch) * t)).w(px(16. + stretch)))
+            .when(!on_sheet, |d| d.child(well_top(11.).opacity(1. - t)))
+            .child(knob(Theme::on_accent()).absolute().top(px(2.)).left(px(2. + (width - height - stretch) * t)).w(px(grip + stretch)).h(px(grip)))
     })
     .into_any_element()
 }
@@ -527,6 +539,10 @@ fn rgba_black() -> Rgba {
 /// Segments in a row; the selected one's pill and the pointer's highlight glide between them.
 pub fn segmented(id: impl Into<ElementId>) -> crate::glide::Track<Div> {
     let (track, inner) = segment_radii();
+    if crate::theme::glass_ink().is_some() {
+        let row = div().relative().flex().flex_none().p(px(3.)).rounded(px(track)).bg(Secure::control());
+        return crate::glide::track(id, row).pill(move || div().rounded(px(inner)).bg(Secure::surface()).shadow(vec![ring(rgba_black(), 0., 2.)]));
+    }
     let row = crate::glass::control(div().relative().flex().flex_none().p(px(1.)).gap(px(2.)).rounded(px(track)).sunken(track), track);
     crate::glide::track(id, row)
         .pill(move || match Theme::glass_on() {
@@ -537,6 +553,10 @@ pub fn segmented(id: impl Into<ElementId>) -> crate::glide::Track<Div> {
 }
 
 fn segment_radii() -> (f32, f32) {
+    if crate::theme::glass_ink().is_some() {
+        let track = Theme::radius_row();
+        return (track, (track - 3.).max(0.));
+    }
     let track = Theme::radius_control(24.);
     (track, (track - 1.).max(0.))
 }
@@ -544,6 +564,7 @@ fn segment_radii() -> (f32, f32) {
 pub fn segment(id: impl Into<ElementId>, text: impl Into<SharedString>, selected: bool) -> Hover<Stateful<Div>> {
     let id = id.into();
     let radius = segment_radii().1;
+    let on_sheet = crate::theme::glass_ink().is_some();
     let segment = tab_stop(div().id(id.clone()))
         .h(px(22.))
         .px_2p5()
@@ -553,10 +574,10 @@ pub fn segment(id: impl Into<ElementId>, text: impl Into<SharedString>, selected
         .cursor_pointer()
         .text_size(px(TEXT_SMALL))
         .relative()
-        .child(spot(selected, radius))
-        .font_weight(weight(type_scale::ROW))
+        .child(spot(selected, radius).pressed(if on_sheet { Secure::pressed() } else { Theme::pressed() }))
+        .font_weight(if selected && on_sheet { FontWeight::SEMIBOLD } else { weight(type_scale::ROW) })
         .child(text.into());
-    hover_text(id, segment, if selected { Theme::text() } else { Theme::muted() }, Theme::text())
+    hover_text(id, segment, if selected || on_sheet { Theme::text() } else { Theme::muted() }, Theme::text())
 }
 
 /// A segment that cannot be picked: dimmed, with no hover or pressed state.
@@ -619,8 +640,23 @@ pub fn window_controls() -> Option<Div> {
 }
 
 pub fn icon_button(id: impl Into<ElementId>, glyph: Icon, enabled: bool) -> Stateful<Div> {
-    icon_frame(id, enabled).child(icon(glyph, 16., if enabled { Theme::muted() } else { Theme::faint() }))
+    let dim = !enabled && crate::theme::glass_ink().is_some();
+    icon_frame(id, enabled).when(dim, |d| d.opacity(0.38)).child(icon(glyph, 16., if enabled { Theme::muted() } else { Theme::faint() }))
 }
+
+/// `icon_button` for the bare buttons of the sidebar and the toolbar, larger on floating glass.
+pub fn chrome_button(id: impl Into<ElementId>, glyph: Icon, enabled: bool) -> Stateful<Div> {
+    if !Theme::floats() {
+        return icon_button(id, glyph, enabled);
+    }
+    icon_frame(id, enabled).size(px(30.)).when(!enabled, |d| d.opacity(0.38)).child(icon(
+        glyph,
+        CHROME_ICON,
+        if enabled { Theme::text() } else { Theme::faint() },
+    ))
+}
+
+pub const CHROME_ICON: f32 = 18.;
 
 /// The least time between two spinner frames: just under 1/30 s, so that 60, 120 and 144 Hz
 /// displays all draw the spinner about 30 times a second, every few display frames. Each step

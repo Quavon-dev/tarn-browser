@@ -1,0 +1,283 @@
+{
+  "at": 5,
+  "back": {
+    "call": {
+      "act": "back",
+      "do": "setup"
+    },
+    "label": "Back"
+  },
+  "card": null,
+  "colour": null,
+  "count": 7,
+  "groups": [
+    {
+      "rows": [
+        {
+          "call": {
+            "act": "pick",
+            "do": "setup",
+            "ix": 0
+          },
+          "chosen": false,
+          "label": "Gmail",
+          "logo": {
+            "brand": "gmail",
+            "color": "#ea4335ff",
+            "icon": "letter:M:#8e8e93ff:#f4f9fdff",
+            "letter": "G"
+          },
+          "note": ""
+        },
+        {
+          "call": {
+            "act": "pick",
+            "do": "setup",
+            "ix": 1
+          },
+          "chosen": false,
+          "label": "Calendar",
+          "logo": {
+            "brand": "googlecalendar",
+            "color": "#4285f4ff",
+            "icon": "letter:C:#5e5ce6ff:#f4f9fdff",
+            "letter": "C"
+          },
+          "note": ""
+        },
+        {
+          "call": {
+            "act": "pick",
+            "do": "setup",
+            "ix": 2
+          },
+          "chosen": false,
+          "label": "Slack",
+          "logo": {
+            "brand": "slack",
+            "color": "#611f69ff",
+            "icon": "letter:A:#5e5ce6ff:#f4f9fdff",
+            "letter": "S"
+          },
+          "note": ""
+        },
+        {
+          "call": {
+            "act": "pick",
+            "do": "setup",
+            "ix": 3
+          },
+          "chosen": false,
+          "label": "Notion",
+          "logo": {
+            "brand": "notion",
+            "color": "#787774ff",
+            "icon": "letter:N:#ff453aff:#f4f9fdff",
+            "letter": "N"
+          },
+          "note": ""
+        },
+        {
+          "call": {
+            "act": "pick",
+            "do": "setup",
+            "ix": 4
+          },
+          "chosen": false,
+          "label": "Figma",
+          "logo": {
+            "brand": "figma",
+            "color": "#f24e1eff",
+            "icon": "letter:F:#ff453aff:#f4f9fdff",
+            "letter": "F"
+          },
+          "note": ""
+        },
+        {
+          "call": {
+            "act": "pick",
+            "do": "setup",
+            "ix": 5
+          },
+          "chosen": true,
+          "label": "GitHub",
+          "logo": {
+            "brand": "github",
+            "color": "#6e5494ff",
+            "icon": "letter:G:#40c8e0ff:#0f1b28ff",
+            "letter": "G"
+          },
+          "note": ""
+        },
+        {
+          "call": {
+            "act": "pick",
+            "do": "setup",
+            "ix": 6
+          },
+          "chosen": false,
+          "label": "Linear",
+          "logo": {
+            "brand": "linear",
+            "color": "#5e6ad2ff",
+            "icon": "letter:L:#e6b800ff:#0f1b28ff",
+            "letter": "L"
+          },
+          "note": ""
+        },
+        {
+          "call": {
+            "act": "pick",
+            "do": "setup",
+            "ix": 7
+          },
+          "chosen": false,
+          "label": "Docs",
+          "logo": {
+            "brand": "googledocs",
+            "color": "#3b78e7ff",
+            "icon": "letter:D:#bf5af2ff:#f4f9fdff",
+            "letter": "D"
+          },
+          "note": ""
+        },
+        {
+          "call": {
+            "act": "pick",
+            "do": "setup",
+            "ix": 8
+          },
+          "chosen": false,
+          "label": "Drive",
+          "logo": {
+            "brand": "googledrive",
+            "color": "#0f9d58ff",
+            "icon": "letter:D:#e6b800ff:#0f1b28ff",
+            "letter": "D"
+          },
+          "note": ""
+        },
+        {
+          "call": {
+            "act": "pick",
+            "do": "setup",
+            "ix": 9
+          },
+          "chosen": false,
+          "label": "Outlook",
+          "logo": {
+            "brand": null,
+            "color": "#0078d4ff",
+            "icon": "letter:O:#5e5ce6ff:#f4f9fdff",
+            "letter": "O"
+          },
+          "note": ""
+        },
+        {
+          "call": {
+            "act": "pick",
+            "do": "setup",
+            "ix": 10
+          },
+          "chosen": false,
+          "label": "YouTube",
+          "logo": {
+            "brand": "youtube",
+            "color": "#e62117ff",
+            "icon": "letter:Y:#ff9f0aff:#0f1b28ff",
+            "letter": "Y"
+          },
+          "note": ""
+        },
+        {
+          "call": {
+            "act": "pick",
+            "do": "setup",
+            "ix": 11
+          },
+          "chosen": false,
+          "label": "Spotify",
+          "logo": {
+            "brand": "spotify",
+            "color": "#1db954ff",
+            "icon": "letter:O:#30d158ff:#0f1b28ff",
+            "letter": "S"
+          },
+          "note": ""
+        }
+      ],
+      "style": "tile",
+      "title": ""
+    }
+  ],
+  "id": "apps",
+  "next": {
+    "label": "Up next",
+    "note": "Tarn is set up the way you picked. Change any of it in Settings.",
+    "title": "You're all set"
+  },
+  "note": "Pin the apps you use most. They stay asleep until you open them.",
+  "preview": "1 pinned · asleep until you open them",
+  "primary": {
+    "call": {
+      "act": "next",
+      "do": "setup"
+    },
+    "label": "Pin 1 Tab"
+  },
+  "progress": "Step 6 of 7",
+  "skip": {
+    "call": {
+      "act": "skip",
+      "do": "setup"
+    },
+    "label": "Skip"
+  },
+  "stage": {
+    "active": 0,
+    "host": "mail.google.com",
+    "kind": "window",
+    "margin": 8,
+    "pins": [
+      {
+        "brand": "github",
+        "color": "#6e5494ff",
+        "icon": "letter:G:#40c8e0ff:#0f1b28ff",
+        "letter": "G"
+      }
+    ],
+    "radius": 16.0,
+    "tabs": [
+      {
+        "label": "Inbox",
+        "logo": {
+          "brand": "gmail",
+          "color": "#ea4335ff",
+          "icon": "letter:M:#8e8e93ff:#f4f9fdff",
+          "letter": "G"
+        }
+      },
+      {
+        "label": "Weekend trip",
+        "logo": {
+          "brand": "googledocs",
+          "color": "#3b78e7ff",
+          "icon": "letter:D:#bf5af2ff:#f4f9fdff",
+          "letter": "D"
+        }
+      },
+      {
+        "label": "Q4 roadmap",
+        "logo": {
+          "brand": "linear",
+          "color": "#5e6ad2ff",
+          "icon": "letter:L:#e6b800ff:#0f1b28ff",
+          "letter": "L"
+        }
+      }
+    ],
+    "top": false
+  },
+  "thickness": null,
+  "title": "Keep your favorite apps handy"
+}

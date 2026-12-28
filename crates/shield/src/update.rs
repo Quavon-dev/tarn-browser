@@ -2,14 +2,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::bundle::{self, BundleError, FILTER_BUNDLE_URL, Kind, MANIFEST, MAX_MANIFEST_BYTES, Manifest, SIGNATURE, VerifiedBundle};
 use crate::cache::{self, State};
-use crate::groups::public_key;
+use crate::groups::{YOUTUBE_GROUP, public_key};
 
 pub const SETTING: &str = "filter_updates";
 pub const UPDATE_INTERVAL: u64 = 86_400;
@@ -27,6 +27,12 @@ pub struct Status {
     pub error: Option<String>,
     /// Rules or domains per category, as counted when the bundle was prepared.
     pub counts: BTreeMap<String, u64>,
+    /// The rule-list groups pages go without, with the reason. One whose older lists stay in place
+    /// is not missing.
+    pub missing: BTreeMap<String, String>,
+    pub working: BTreeSet<String>,
+    /// Groups handed over whose lists still compile.
+    pub waiting: BTreeSet<String>,
 }
 
 impl Status {
@@ -48,6 +54,29 @@ impl Status {
         }
     }
 
+    /// Holds back `missing_rules` until each of `groups` is `settled`.
+    pub fn awaits<'a>(&mut self, groups: impl IntoIterator<Item = &'a str>) {
+        self.waiting.extend(groups.into_iter().map(str::to_owned));
+    }
+
+    /// The one call for a client whose engine compiled the lists of `group`, or could not.
+    pub fn settled(&mut self, group: &str, result: Result<(), String>) {
+        self.waiting.remove(group);
+        match result {
+            Ok(()) => {
+                self.missing.remove(group);
+                self.working.insert(group.to_owned());
+            }
+            Err(e) if self.working.contains(group) => self.error = Some(format!("{group}: {e}")),
+            Err(e) => drop(self.missing.insert(group.to_owned(), e)),
+        }
+    }
+
+    /// The groups pages go without, once every group has its answer.
+    pub fn missing_rules(&self) -> impl Iterator<Item = &str> {
+        self.missing.keys().filter(|_| self.waiting.is_empty()).map(String::as_str)
+    }
+
     /// The installed filter lists, their age and the last update error, in one line.
     pub fn summary(&self) -> String {
         if !configured() {
@@ -57,7 +86,19 @@ impl Status {
             self.installed.as_deref().map_or("No lists installed yet.".to_owned(), |c| format!("Lists from {} installed.", c.get(..10).unwrap_or(c)));
         let failed = self.error.as_ref().map(|e| format!(" Last update failed: {e}.")).unwrap_or_default();
         let stale = if self.out_of_date() { " Blocking lists are out of date." } else { "" };
-        format!("{installed}{stale}{failed}")
+        let missing: String = self.missing.iter().map(|(group, e)| format!(" {} could not be prepared: {e}.", list_name(group))).collect();
+        format!("{installed}{stale}{missing}{failed}")
+    }
+}
+
+fn list_name(group: &str) -> &'static str {
+    match group {
+        "ads" => "The ad list",
+        "cosmetic" => "The list that hides ads",
+        "trackers" => "The tracker list",
+        "malware" => "The list of dangerous sites",
+        YOUTUBE_GROUP => "The YouTube ad list",
+        _ => "The cookie banner list",
     }
 }
 
@@ -377,6 +418,30 @@ mod tests {
             s.error = Some("offline".into());
             s.version = Some(now() - OUT_OF_DATE - 60);
             assert_eq!(s.summary(), "Lists from 2026-11-17 installed. Blocking lists are out of date. Last update failed: offline.");
+        }
+    }
+
+    #[test]
+    fn a_list_that_could_not_be_prepared_is_named_until_it_works() {
+        let mut s = Status::default();
+        s.installed(&VerifiedBundle { version: now(), created: "2026-11-17T08:00:00Z".into(), lists: vec![list("ads", Kind::Filters)] });
+        s.awaits(["ads", "trackers"]);
+        s.settled("trackers", Err("refused".into()));
+        assert_eq!(s.missing_rules().count(), 0, "the ad list has no answer yet");
+        s.settled("ads", Ok(()));
+        assert_eq!(s.missing_rules().collect::<Vec<_>>(), ["trackers"]);
+        s.checked(Ok(()));
+        s.settled("ads", Err("refused".into()));
+        assert_eq!(s.missing_rules().collect::<Vec<_>>(), ["trackers"], "the older ad list still works");
+        assert_eq!(s.error.as_deref(), Some("ads: refused"));
+        s.checked(Ok(()));
+        if configured() {
+            assert_eq!(s.summary(), "Lists from 2026-11-17 installed. The tracker list could not be prepared: refused.");
+        }
+        s.settled("trackers", Ok(()));
+        assert_eq!(s.missing_rules().count(), 0);
+        if configured() {
+            assert_eq!(s.summary(), "Lists from 2026-11-17 installed.");
         }
     }
 

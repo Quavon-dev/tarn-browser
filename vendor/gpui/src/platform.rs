@@ -557,6 +557,10 @@ pub(crate) trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
 
     fn set_glass_regions(&self, _regions: &[crate::GlassRegion]) {}
 
+    fn set_page_area(&self, _area: Option<Bounds<Pixels>>) {}
+
+    fn draw_beneath(&self, _scene: &Scene) {}
+
     #[cfg(any(test, feature = "test-support"))]
     fn as_test(&mut self) -> Option<&mut TestWindow> {
         None
@@ -1786,9 +1790,14 @@ impl Image {
             ImageFormat::Svg => {
                 let pixmap = svg_renderer.render_pixmap(&self.bytes, SvgSize::ScaleFactor(1.0))?;
 
-                let buffer =
+                let mut buffer: image::RgbaImage =
                     image::ImageBuffer::from_raw(pixmap.width(), pixmap.height(), pixmap.take())
                         .unwrap();
+
+                // Convert from RGBA to BGRA.
+                for pixel in buffer.chunks_exact_mut(4) {
+                    pixel.swap(0, 2);
+                }
 
                 SmallVec::from_elem(Frame::new(buffer), 1)
             }

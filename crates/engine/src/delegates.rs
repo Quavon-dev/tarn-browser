@@ -1,13 +1,15 @@
 // SPDX-FileCopyrightText: The Tarn contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::ffi::c_void;
+use std::ffi::{CString, c_char, c_int, c_void};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::ptr::NonNull;
 use std::rc::Rc;
-use std::time::{Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use block2::{DynBlock, RcBlock};
 use core_foundation::array::{CFArray, CFArrayRef};
@@ -21,15 +23,17 @@ use objc2::runtime::{AnyClass, AnyObject, Bool, NSObjectProtocol, ProtocolObject
 use objc2::sel;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send};
 use objc2_app_kit::{
-    NSApplication, NSControlStateValueOff, NSControlStateValueOn, NSEventModifierFlags, NSMenu, NSMenuItem, NSModalResponse, NSModalResponseOK, NSOpenPanel,
-    NSPasteboard, NSPasteboardTypeString, NSUserInterfaceItemIdentification,
+    NSApplication, NSBitmapImageRep, NSBox, NSBoxType, NSColor, NSColorSpace, NSControlStateValueOff, NSControlStateValueOn, NSEventMask, NSEventModifierFlags,
+    NSMenu, NSMenuItem, NSModalResponse, NSModalResponseOK, NSOpenPanel, NSPasteboard, NSPasteboardTypeString, NSTitlePosition,
+    NSUserInterfaceItemIdentification, NSView,
 };
 use objc2_foundation::{
-    NSArray, NSData, NSDictionary, NSError, NSHTTPURLResponse, NSObject, NSProgressReporting, NSRect, NSString, NSTimer, NSURL, NSURLAuthenticationChallenge,
-    NSURLAuthenticationMethodClientCertificate, NSURLAuthenticationMethodHTTPBasic, NSURLAuthenticationMethodHTTPDigest, NSURLAuthenticationMethodServerTrust,
-    NSURLCredential, NSURLCredentialPersistence, NSURLProtectionSpace, NSURLQuarantinePropertiesKey, NSURLRequest, NSURLResponse,
-    NSURLSessionAuthChallengeDisposition,
+    NSArray, NSData, NSDictionary, NSError, NSHTTPURLResponse, NSObject, NSPoint, NSProgressReporting, NSRect, NSSize, NSString, NSTimer, NSURL,
+    NSURLAuthenticationChallenge, NSURLAuthenticationMethodClientCertificate, NSURLAuthenticationMethodHTTPBasic, NSURLAuthenticationMethodHTTPDigest,
+    NSURLAuthenticationMethodServerTrust, NSURLCredential, NSURLCredentialPersistence, NSURLProtectionSpace, NSURLQuarantinePropertiesKey, NSURLRequest,
+    NSURLResponse, NSURLSessionAuthChallengeDisposition,
 };
+use objc2_quartz_core::{CAMediaTiming, CAMediaTimingFunction, CATransition, kCAMediaTimingFunctionLinear};
 use objc2_web_kit::{
     WKDownload, WKDownloadDelegate, WKDownloadRedirectPolicy, WKFrameInfo, WKFullscreenState, WKMediaCaptureType, WKNavigation, WKNavigationAction,
     WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationResponse, WKNavigationResponsePolicy, WKNavigationType, WKOpenPanelParameters,
@@ -40,12 +44,17 @@ use shield::ShieldLevel;
 use url::Url;
 
 use crate::downloads::{self, Transfer};
-use crate::nav_policy::{self, Decision, GateAction, Site, SiteFor, Source};
+use crate::menu::EventMonitor;
+use crate::nav_policy::{self, Decision, GateAction, LinkOpen, Site, SiteFor, Source};
+use crate::page_edge::{BESIDE_FIELD, Pixel, TOLD, differs};
 use crate::prompts::{self, Prompt, PromptKind, Reply};
+use crate::view_policy::FirstLoad;
 use crate::webview::Popup;
 use crate::{Event, Protection};
 
 pub(crate) use crate::page::{DOWNLOAD_BURST, POPUP_BURST, PROMPT_BURST, blocked_message, bounded, serialized_origin, within_burst};
+/// `WKNavigationAction.buttonNumber` is a mask, not the index its header promises: left 1, right 2, middle 4.
+const MIDDLE_BUTTON: isize = 1 << 2;
 const MAX_AUTH_ATTEMPTS: isize = crate::view_policy::MAX_AUTH_ATTEMPTS as isize;
 
 // WebKit hands over a forwarding proxy (WKNSURLAuthenticationChallenge) whose methods objc2's
@@ -127,6 +136,13 @@ pub(crate) fn identity_credential(identity: &SecIdentity) -> Option<Retained<NSU
     }
 }
 
+/// NSURLErrorCancelled.
+const CANCELLED: isize = -999;
+/// WebKitErrorFrameLoadInterruptedByPolicyChange: also a cancelled load, if WebKit was asking about it.
+const INTERRUPTED: isize = 102;
+/// How long a click in the page has to bring about its load, after which the user's starts again.
+const RESTART_AFTER: f64 = 0.02;
+
 fn navigation_id(navigation: Option<&WKNavigation>) -> usize {
     navigation.map_or(0, |n| n as *const WKNavigation as usize)
 }
@@ -144,6 +160,21 @@ pub(crate) fn origin_of(frame: &WKFrameInfo) -> Option<String> {
     let host = if host.contains(':') { format!("[{host}]") } else { host };
     let raw = if port == 0 { format!("{scheme}://{host}") } else { format!("{scheme}://{host}:{port}") };
     serialized_origin(&Url::parse(&raw).ok()?)
+}
+
+/// As tall as anything the shell keeps clear below a page.
+const FOOT: f64 = 200.;
+/// How often the colours beside a page follow it while it is used, fading from one to the next, and
+/// how long after the last use. A reading is dear: WebKit takes a picture of the page for it.
+const EDGE_STEP: f64 = 0.25;
+const EDGE_SETTLES: Duration = Duration::from_millis(600);
+
+/// Whether the page's left edge is being read, has to be once more, and until when it keeps being read.
+#[derive(Clone, Copy, Default)]
+pub struct Edge {
+    busy: bool,
+    again: bool,
+    until: Option<Instant>,
 }
 
 pub(crate) struct DelegateState {
@@ -181,6 +212,20 @@ pub(crate) struct DelegateState {
     pub recent_prompts: Rc<RefCell<VecDeque<Instant>>>,
     pub recent_popups: Rc<RefCell<VecDeque<Instant>>>,
     pub recent_downloads: Rc<RefCell<VecDeque<Instant>>>,
+    /// Notices of pop-ups over the limit and of refused downloads, one of each per burst.
+    pub popup_notices: RefCell<VecDeque<Instant>>,
+    /// The link into the local network last refused to a click for a new tab or peek.
+    pub refused_link: RefCell<Option<Url>>,
+    pub download_notices: RefCell<VecDeque<Instant>>,
+    /// Whether the menu last opened was on the page itself and not in a frame, as far as WebKit
+    /// says; the one download picked in it takes this.
+    pub menu_main_frame: Cell<Option<bool>>,
+    pub first_load: Cell<crate::view_policy::FirstLoad>,
+    pub view: RefCell<Weak<WKWebView>>,
+    /// The user closed the page's print sheet with Cancel: it may ask again once the user clicks or
+    /// types in it or opens a page.
+    pub print_refused: Rc<Cell<bool>>,
+    pub print_watch: RefCell<Option<crate::menu::EventMonitor>>,
     /// Set when the user silences the page's dialogs; cleared on the next committed navigation.
     pub silenced: Rc<Cell<bool>>,
     /// Client certificate answers of the page being loaded or shown; a new page asks again.
@@ -191,10 +236,22 @@ pub(crate) struct DelegateState {
     /// The navigation the shell started for the user with `load`; its redirect hops stay the user's.
     /// It is kept alive so that no later navigation can have its address.
     pub user_load: RefCell<Option<Retained<WKNavigation>>>,
+    /// What the user waits for, from the moment `user_load` starts.
+    pub waiting: RefCell<nav_policy::UserLoad>,
+    /// Loads the user's address in a new view, for a shell that makes one.
+    pub leave: RefCell<Option<Leave>>,
+    /// The history the user's load came with may ask for a load first: of its page, or of the user's address.
+    pub restored: Cell<bool>,
+    /// Set while a look at whether the user's load is still on its way is due.
+    pub checking: Cell<bool>,
+    /// Set while `user_load` is one the user allowed with Open Anyway.
+    pub opened_anyway: RefCell<Option<nav_policy::OpenedAnyway>>,
     /// Origin of the last committed page; `URL` already points at a pending navigation's target.
     pub committed_origin: RefCell<Option<String>>,
     /// URL of the page on screen: set on commit and on same-document changes.
     pub committed_url: RefCell<Option<Url>>,
+    /// Whether the page can go back and forward, as last reported.
+    pub steps: Cell<(bool, bool)>,
     /// The origin of the last page with one: `about:blank` and other origin-less pages keep it,
     /// so they cannot launder a public page's navigation to a private address (S10).
     pub web_origin: RefCell<Option<String>>,
@@ -202,12 +259,32 @@ pub(crate) struct DelegateState {
     pub fullscreen: Cell<WKFullscreenState>,
     /// The page's corner radius in the shell's window.
     pub corner: Cell<f64>,
+    /// Continues a page's even top edge above it, in its colour; hidden over any other page.
+    pub band: OnceCell<Retained<NSBox>>,
+    /// The band's colour over a page whose top row has several: the most frequent, taken from the
+    /// loaded page once the shell shows the band alone (`WebView::set_frame_within`).
+    pub top_row: RefCell<Option<Retained<NSColor>>>,
+    pub samples_top: Cell<bool>,
+    /// Cover the page's continued edges where they show, around the sidebar, below the page
+    /// and around the sheet at its right.
+    pub margins: OnceCell<[Retained<NSView>; 3]>,
+    pub sheet: Cell<(NSRect, f64, f64, f64)>,
+    pub edge: Cell<Edge>,
+    pub edge_rows: RefCell<Vec<Pixel>>,
+    pub edge_told: Cell<Option<(u32, Instant)>>,
+    pub page_use: RefCell<Option<EventMonitor>>,
     pub after_commit: RefCell<Option<Box<dyn FnOnce()>>>,
     /// When the user chose Open Link in Split View: the window WebKit asks for within moments opens
     /// beside the page, and a later one does not.
     pub split_link: Cell<Option<std::time::Instant>>,
     /// The commands a selection's menu offers after Ask Assistant about Selection; none hides both.
     pub assistant_menu: RefCell<Option<Vec<String>>>,
+    /// The title of Tarn's own search entry, or `Some(None)` for no search entry; `None` leaves WebKit's.
+    pub search_menu: RefCell<Option<Option<String>>>,
+    /// Leaves the entries out that the shell would have to answer (`WebView::set_plain_menu`).
+    pub plain_menu: Cell<bool>,
+    /// Adds the entries of `WebView::set_page_entries`.
+    pub page_entries: Cell<bool>,
     /// What extensions add to the page's menu (`ExtensionView::set_extension_menu`).
     pub extension_menu: RefCell<Option<crate::tarn_ext::ExtensionMenu>>,
     /// The extension entries the menu on screen shows, by tag, and where it opened.
@@ -221,6 +298,7 @@ pub(crate) struct DelegateState {
     pub cert_exceptions: crate::cert::Exceptions,
 }
 
+type Leave = Rc<dyn Fn(Url)>;
 pub(crate) type Found = Rc<dyn Fn(usize, Option<usize>)>;
 
 impl DelegateState {
@@ -249,21 +327,47 @@ impl DelegateState {
             resend_credit: RefCell::default(),
             provisional: Cell::new(None),
             user_load: RefCell::default(),
+            waiting: RefCell::default(),
+            leave: RefCell::default(),
+            restored: Cell::new(false),
+            checking: Cell::new(false),
+            opened_anyway: RefCell::default(),
             recent_prompts: Rc::default(),
             recent_popups: Rc::default(),
             recent_downloads: Rc::default(),
+            popup_notices: RefCell::default(),
+            refused_link: RefCell::default(),
+            download_notices: RefCell::default(),
+            menu_main_frame: Cell::default(),
+            first_load: Cell::default(),
+            view: RefCell::default(),
+            print_refused: Rc::default(),
+            print_watch: RefCell::default(),
             silenced: Rc::default(),
             certificates: Rc::default(),
             committed_origin: RefCell::default(),
             committed_url: RefCell::default(),
+            steps: Cell::default(),
             web_origin: RefCell::default(),
             last_title: RefCell::default(),
             fullscreen: Cell::new(WKFullscreenState::NotInFullscreen),
             corner: Cell::new(0.),
+            band: OnceCell::new(),
+            top_row: RefCell::default(),
+            samples_top: Cell::new(false),
+            margins: OnceCell::new(),
+            sheet: Cell::new((NSRect::ZERO, 0., 0., 0.)),
+            edge: Cell::default(),
+            edge_rows: RefCell::default(),
+            edge_told: Cell::default(),
+            page_use: RefCell::default(),
             after_commit: RefCell::default(),
             split_link: Cell::new(None),
             cert_exceptions: crate::cert::Exceptions::default(),
             assistant_menu: RefCell::default(),
+            search_menu: RefCell::default(),
+            plain_menu: Cell::new(false),
+            page_entries: Cell::new(false),
             extension_menu: RefCell::default(),
             extension_shown: RefCell::default(),
             found: RefCell::default(),
@@ -277,7 +381,13 @@ const PROGRESS_INTERVAL: f64 = 0.5;
 pub(crate) struct ActiveDownload {
     id: u64,
     url: Option<Url>,
+    /// Where Try Again may load it from (`downloads::retry_url`).
+    retry: Option<Url>,
     path: PathBuf,
+    /// The file WebKit writes there; only that one is ever removed.
+    part: Option<Part>,
+    /// What was there once it paused, after which nobody but the user changes it.
+    rest: Option<Part>,
     started: SystemTime,
     transfer: Transfer<Retained<WKDownload>, Retained<NSData>>,
     done: u64,
@@ -295,9 +405,72 @@ impl ActiveDownload {
         self.transfer.handle().is_some_and(|d| std::ptr::eq(&**d, download))
     }
 
-    fn progress(&self) -> Event {
-        Event::DownloadProgress { id: self.id, path: self.path.clone(), done: self.done, total: self.total, paused: !self.transfer.is_saving() }
+    /// Notes the file at `path` as this download's once WebKit wrote it.
+    fn note_part(&mut self) {
+        if written_by_webkit(&self.path) {
+            self.part = Part::at(&self.path);
+        }
     }
+
+    /// Whether going on would write over a file that is not the part this download left. A server may set the
+    /// other times and numbers of a file late, so only its size and when it was made count.
+    fn is_replaced(&self) -> bool {
+        let Some(there) = Part::at(&self.path) else { return false };
+        let Some(rest) = &self.rest else { return true };
+        let remade = |known: &Part| known.made.zip(there.made).is_some_and(|(known, now)| known != now);
+        rest.held.0 != there.held.0 || remade(rest) || self.part.as_ref().is_some_and(remade)
+    }
+
+    /// Removes the part and leaves any other file that has the name by now.
+    fn remove_part(&self) {
+        let Some(there) = Part::at(&self.path) else { return };
+        if self.part.as_ref().is_some_and(|part| part.is(&there)) && self.rest.as_ref().is_none_or(|rest| *rest == there) {
+            std::fs::remove_file(&self.path).ok();
+        }
+    }
+
+    fn progress(&self) -> Event {
+        let paused = !self.transfer.is_saving();
+        Event::DownloadProgress { id: self.id, retry: self.retry.clone(), path: self.path.clone(), done: self.done, total: self.total, paused }
+    }
+}
+
+/// One file on disk, whatever its name, and what it held.
+#[derive(PartialEq)]
+struct Part {
+    id: (u64, u64),
+    made: Option<SystemTime>,
+    held: (u64, Option<SystemTime>),
+}
+
+impl Part {
+    fn at(path: &Path) -> Option<Self> {
+        let file = std::fs::symlink_metadata(path).ok()?;
+        Some(Part {
+            id: (file.dev(), file.ino()),
+            made: file.created().ok().filter(|made| *made > SystemTime::UNIX_EPOCH),
+            held: (file.len(), file.modified().ok()),
+        })
+    }
+
+    /// Whether it is the same file. Without the time it was made nobody can tell, as its number may be used again.
+    fn is(&self, other: &Part) -> bool {
+        self.made.is_some() && (self.id, self.made) == (other.id, other.made)
+    }
+}
+
+/// Whether the file carries the mark WebKit's network process sets on what it writes, which `quarantine` replaces later.
+fn written_by_webkit(path: &Path) -> bool {
+    unsafe extern "C" {
+        fn getxattr(path: *const c_char, name: *const c_char, value: *mut c_void, size: usize, position: u32, options: c_int) -> isize;
+    }
+    const NOFOLLOW: c_int = 1;
+    let Ok(path) = CString::new(path.as_os_str().as_bytes()) else { return false };
+    let mut mark = [0u8; 256];
+    // SAFETY: both strings end in NUL and the buffer is as long as it is said to be.
+    let read = unsafe { getxattr(path.as_ptr(), c"com.apple.quarantine".as_ptr(), mark.as_mut_ptr().cast(), mark.len(), 0, NOFOLLOW) };
+    let mark = usize::try_from(read).ok().and_then(|n| std::str::from_utf8(&mark[..n]).ok());
+    mark.is_some_and(|m| m.split(';').nth(2) == Some("com.apple.WebKit.Networking"))
 }
 
 /// Where a download came from.
@@ -306,6 +479,18 @@ pub(crate) struct DownloadSource {
     site_for: SiteFor,
     page: Option<Url>,
     tab: Weak<Delegate>,
+    /// The tab's load that became the download, while it is pending.
+    load: Option<usize>,
+    /// The view's level, for one picked in WebKit's own menu: each redirect is checked as its start.
+    menu: Option<ShieldLevel>,
+    /// Where such a one was redirected to on the malware set, though the user let the host through.
+    flagged: Vec<Url>,
+}
+
+fn left_blank(source: Option<&DownloadSource>) {
+    if let Some((source, tab)) = source.and_then(|s| Some((s, s.tab.load()?))) {
+        tab.became_download(source.load);
+    }
 }
 
 pub(crate) struct DownloadState {
@@ -321,10 +506,25 @@ pub(crate) struct DownloadState {
     #[cfg(feature = "chromium")]
     chromium_active: Cell<usize>,
     timer: RefCell<Option<Retained<NSTimer>>>,
+    /// Itself while a download saves: WebKit holds it weakly, and only it marks and releases the file
+    /// once the profile's store is gone.
+    kept: RefCell<Option<Retained<DownloadDelegate>>>,
+}
+
+impl Drop for DownloadState {
+    /// What is left does not run, and only this could have continued it.
+    fn drop(&mut self) {
+        self.active.take().into_iter().for_each(discard);
+    }
 }
 
 fn download_key(download: &WKDownload) -> usize {
     download as *const WKDownload as usize
+}
+
+/// WebKit keeps the page on screen after an answer without content.
+fn is_empty(response: &NSURLResponse) -> bool {
+    response.downcast_ref::<NSHTTPURLResponse>().is_some_and(|http| matches!(http.statusCode(), 204 | 205))
 }
 
 fn is_attachment(response: &NSURLResponse) -> bool {
@@ -357,11 +557,44 @@ pub(crate) fn page_title(view: &WKWebView) -> String {
     bounded(&title)
 }
 
+/// Only a server redirect continues the load that started it. Without WebKit's private `_isRedirect` no hop counts as one.
+fn redirected(action: &WKNavigationAction) -> bool {
+    // SAFETY: the selector exists on this action (checked first) and returns a BOOL.
+    knows_redirects(action) && unsafe { msg_send![action, _isRedirect] }
+}
+
+fn knows_redirects(action: &WKNavigationAction) -> bool {
+    action.respondsToSelector(sel!(_isRedirect))
+}
+
+/// Whether WebKit credits the navigation to a user gesture; without its private selector none is.
+fn user_initiated(action: &WKNavigationAction) -> bool {
+    // SAFETY: main-thread read of the live action; the private selector exists (checked first) and returns a BOOL.
+    action.respondsToSelector(sel!(_isUserInitiated)) && unsafe { msg_send![action, _isUserInitiated] }
+}
+
 fn store_link_activated(action: &WKNavigationAction, shell_load: bool, page_link: bool, redirect: bool) -> bool {
-    let known = action.respondsToSelector(sel!(_isRedirect)) && action.respondsToSelector(sel!(_isUserInitiated));
-    // SAFETY: main-thread reads of the live action; the private selector exists (checked first) and returns a BOOL.
-    let clicked = known && unsafe { action.navigationType() == WKNavigationType::LinkActivated && msg_send![action, _isUserInitiated] };
+    // SAFETY: plain property read on the live action.
+    let linked = unsafe { action.navigationType() } == WKNavigationType::LinkActivated;
+    let clicked = linked && knows_redirects(action) && user_initiated(action);
     nav_policy::store_link_asks(nav_policy::StoreNav { redirect, shell_load, page_link, clicked })
+}
+
+fn hit_test(element: &AnyObject) -> Option<Retained<NSObject>> {
+    if !element.class().responds_to(sel!(hitTestResult)) {
+        return None;
+    }
+    // SAFETY: main-thread read of WebKit's element info; `hitTestResult` exists (checked) and
+    // returns a `_WKHitTestResult` or nil.
+    unsafe { msg_send![element, hitTestResult] }
+}
+
+fn hit_frame(hit: &NSObject) -> Option<Retained<WKFrameInfo>> {
+    if !hit.respondsToSelector(sel!(frameInfo)) {
+        return None;
+    }
+    // SAFETY: main-thread read; `frameInfo` exists (checked) and returns a WKFrameInfo or nil.
+    unsafe { msg_send![hit, frameInfo] }
 }
 
 /// Where a page's menu opened, from WebKit's hit test of the element (`_WKContextMenuElementInfo`,
@@ -369,24 +602,17 @@ fn store_link_activated(action: &WKNavigationAction, shell_load: bool, page_link
 fn menu_context(view: &WKWebView, element: &AnyObject, selected: bool) -> crate::tarn_ext::MenuContext {
     // SAFETY: main-thread read of the live web view.
     let page = to_url(unsafe { view.URL() });
-    let hit: Option<Retained<NSObject>> = if element.class().responds_to(sel!(hitTestResult)) {
-        // SAFETY: main-thread read of WebKit's element info; `hitTestResult` exists (checked) and
-        // returns a `_WKHitTestResult` or nil.
-        unsafe { msg_send![element, hitTestResult] }
-    } else {
-        None
-    };
+    let hit = hit_test(element);
     let mut ctx = crate::tarn_ext::MenuContext { page, ..Default::default() };
     if let Some(hit) = hit {
         let has = |s: Sel| hit.respondsToSelector(s);
         // SAFETY: each `_WKHitTestResult` getter exists (checked first) and returns a nullable NSURL,
-        // a BOOL, an NSInteger or a WKFrameInfo, as declared in WebKit's header.
+        // a BOOL or an NSInteger, as declared in WebKit's header.
         unsafe {
             let link: Option<Retained<NSURL>> = if has(sel!(absoluteLinkURL)) { msg_send![&*hit, absoluteLinkURL] } else { None };
             let image: Option<Retained<NSURL>> = if has(sel!(absoluteImageURL)) { msg_send![&*hit, absoluteImageURL] } else { None };
             let media: Option<Retained<NSURL>> = if has(sel!(absoluteMediaURL)) { msg_send![&*hit, absoluteMediaURL] } else { None };
             let kind: isize = if has(sel!(elementType)) { msg_send![&*hit, elementType] } else { 0 };
-            let frame: Option<Retained<WKFrameInfo>> = if has(sel!(frameInfo)) { msg_send![&*hit, frameInfo] } else { None };
             ctx.link = to_url(link);
             let media = to_url(media).zip(match kind {
                 1 => Some("audio"),
@@ -395,10 +621,25 @@ fn menu_context(view: &WKWebView, element: &AnyObject, selected: bool) -> crate:
             });
             ctx.src = media.or_else(|| to_url(image).map(|u| (u, "image")));
             ctx.editable = has(sel!(isContentEditable)) && msg_send![&*hit, isContentEditable];
-            ctx.frame = frame.filter(|f| !f.isMainFrame()).and_then(|f| to_url(f.request().URL()));
+            ctx.frame = hit_frame(&hit).filter(|f| !f.isMainFrame()).and_then(|f| to_url(f.request().URL()));
         }
     }
     ctx.with_selection(selected.then_some(""))
+}
+
+fn webkit_item(menu: &NSMenu, id: &str) -> Option<Retained<NSMenuItem>> {
+    menu.itemArray().iter().find(|item| item.identifier().is_some_and(|i| i.to_string() == id))
+}
+
+/// WebKit's own entry that searches for the selection with the system's engine.
+pub(crate) fn web_search(menu: &NSMenu) -> Option<Retained<NSMenuItem>> {
+    webkit_item(menu, "WKMenuItemIdentifierSearchWeb")
+}
+
+pub(crate) fn remove_web_search(menu: &NSMenu) {
+    if let Some(item) = web_search(menu) {
+        menu.removeItem(&item);
+    }
 }
 
 /// The view's selected text, through the services pasteboard protocol into a pasteboard of its own.
@@ -423,10 +664,23 @@ fn selection_text(view: &WKWebView) -> Option<String> {
     text
 }
 
+/// How the user's click on a link asks to open it; `None` for a plain click, a script's click that
+/// asks for a tab, and anything else.
+fn link_open(action: &WKNavigationAction) -> Option<LinkOpen> {
+    // SAFETY: plain property reads on the live action, on the main thread.
+    let (kind, modifiers, button) = unsafe { (action.navigationType(), action.modifierFlags(), action.buttonNumber()) };
+    let has = |flag| modifiers.contains(flag);
+    let open = nav_policy::link_open(has(NSEventModifierFlags::Command), has(NSEventModifierFlags::Shift), button == MIDDLE_BUTTON);
+    open.filter(|open| kind == WKNavigationType::LinkActivated && (*open == LinkOpen::Peek || user_initiated(action)))
+}
+
 pub(crate) fn to_url(url: Option<Retained<NSURL>>) -> Option<Url> {
     let s = url?.absoluteString()?.to_string();
     Url::parse(&s).ok()
 }
+
+/// Keeps the delegate alive until AppKit reports a page's print sheet closed, and WebKit's handler for it.
+pub(crate) type PrintDone = (Retained<Delegate>, RcBlock<dyn Fn()>);
 
 #[derive(Clone, Copy)]
 struct Go {
@@ -471,15 +725,51 @@ define_class!(
                 };
                 menu.insertItem_atIndex(&split, at as isize + 1);
             }
+            for item in &items {
+                let title = match item.identifier().map(|id| id.to_string()).as_deref() {
+                    Some("WKMenuItemIdentifierOpenImageInNewWindow") => "Open Image in New Tab",
+                    Some("WKMenuItemIdentifierOpenMediaInNewWindow") => match menu_context(web_view, element, false).src {
+                        Some((_, "audio")) => "Open Audio in New Tab",
+                        _ => "Open Video in New Tab",
+                    },
+                    _ => continue,
+                };
+                item.setTitle(&NSString::from_str(title));
+            }
+            self.refuse_menu_downloads(web_view, element, &items);
+            // SAFETY: main-thread read of a live web view.
+            if let Some(inspect) = webkit_item(menu, "WKMenuItemIdentifierInspectElement").filter(|_| !unsafe { web_view.isInspectable() }) {
+                menu.removeItem(&inspect);
+                if let Some(line) = menu.itemArray().lastObject().filter(|i| i.isSeparatorItem()) {
+                    menu.removeItem(&line);
+                }
+            }
+            let plain = self.ivars().plain_menu.get();
+            let search = self.ivars().search_menu.borrow();
+            if plain || matches!(*search, Some(None)) {
+                remove_web_search(menu);
+            }
+            if let Some((label, item)) = search.as_ref().and_then(Option::as_ref).zip(web_search(menu)) {
+                item.setTitle(&NSString::from_str(label));
+                // SAFETY: `searchSelection:` is implemented below with the `(id)sender` signature AppKit sends;
+                // the menu holds its target weakly, and WebKit keeps this delegate for as long as the view shows a menu.
+                unsafe {
+                    item.setTarget(Some(self));
+                    item.setAction(Some(sel!(searchSelection:)));
+                }
+            }
             let copy = NSString::from_str("WKMenuItemIdentifierCopy");
             let selected = menu.itemArray().iter().any(|item| item.identifier().is_some_and(|id| *id == *copy));
-            if menu_context(web_view, element, selected).editable {
+            if self.ivars().page_entries.get() {
+                self.add_page_entries(web_view, menu, &menu_context(web_view, element, selected));
+            }
+            if !plain && menu_context(web_view, element, selected).editable {
                 self.add_snippet_item(menu);
             }
-            if let Some(commands) = self.ivars().assistant_menu.borrow().as_ref().filter(|_| selected) {
+            if let Some(commands) = self.ivars().assistant_menu.borrow().as_ref().filter(|_| selected && !plain) {
                 self.add_assistant_items(menu, commands);
             }
-            let extensions = self.ivars().extension_menu.borrow().clone();
+            let extensions = self.ivars().extension_menu.borrow().clone().filter(|_| !plain);
             if let Some(extensions) = extensions {
                 let mut ctx = menu_context(web_view, element, selected);
                 let mut groups = extensions(&ctx);
@@ -505,9 +795,29 @@ define_class!(
             }
         }
 
+        #[unsafe(method(refuseDownload:))]
+        fn refuse_download(&self, sender: &NSMenuItem) {
+            if let Some(why) = sender.representedObject().and_then(|o| o.downcast::<NSString>().ok()) {
+                self.emit(Event::DownloadFailed { id: None, message: why.to_string() });
+            }
+        }
+
+        #[unsafe(method(zapElement:))]
+        fn zap_element(&self, _sender: &NSMenuItem) {
+            self.emit(Event::ZapElement);
+        }
+
         #[unsafe(method(insertSnippet:))]
         fn insert_snippet(&self, _sender: &NSMenuItem) {
             self.emit(Event::InsertSnippet);
+        }
+
+        #[unsafe(method(searchSelection:))]
+        fn search_selection(&self, _sender: &NSMenuItem) {
+            let view = self.ivars().view.borrow().load();
+            if let Some(text) = view.as_deref().and_then(selection_text) {
+                self.emit(Event::SearchSelection(text));
+            }
         }
 
         #[unsafe(method(_webViewFullscreenMayReturnToInline:))]
@@ -531,6 +841,12 @@ define_class!(
         }
 
         /// The download button of WebKit's PDF viewer: saves the document on screen, with no new request.
+        // `WKUIDelegate`'s own from macOS 27; before that WebKit refuses every page the location.
+        #[unsafe(method(webView:requestGeolocationPermissionForOrigin:initiatedByFrame:decisionHandler:))]
+        fn location_permission(&self, _web_view: &WKWebView, _origin: &WKSecurityOrigin, frame: &WKFrameInfo, handler: &DynBlock<dyn Fn(WKPermissionDecision)>) {
+            self.page_prompt(frame, &NSString::new(), PromptKind::Location, Reply::Permission(handler.copy()));
+        }
+
         #[unsafe(method(_webView:saveDataToFile:suggestedFilename:mimeType:originatingURL:))]
         fn save_data_to_file(&self, web_view: &WKWebView, data: &NSData, name: &NSString, mime: &NSString, url: Option<&NSURL>) {
             if mime.to_string().eq_ignore_ascii_case("application/pdf") {
@@ -541,6 +857,50 @@ define_class!(
                 let whole_page = known && unsafe { msg_send![web_view, _isDisplayingPDF] };
                 self.save_shown_pdf(data, &downloads::pdf_name(&name.to_string()), to_url(url.map(|u| u.retain())).filter(|_| whole_page));
             }
+        }
+
+        /// Download Linked File, Download Image and the like in WebKit's own menu.
+        #[unsafe(method(_webView:contextMenuDidCreateDownload:))]
+        fn menu_download(&self, _web_view: &WKWebView, download: &WKDownload) {
+            // SAFETY: reading the original request of a live download.
+            let url = unsafe { download.originalRequest() }.and_then(|r| to_url(r.URL()));
+            let main = self.ivars().menu_main_frame.take();
+            let refused = url.map_or_else(|| Some(nav_policy::DOWNLOAD_ADDRESS_BLOCKED.to_owned()), |u| self.menu_refusal(&u, main));
+            if let Some(message) = refused {
+                // SAFETY: cancelling a live download before it has a delegate or a destination.
+                unsafe { download.cancel(None) };
+                self.emit(Event::DownloadFailed { id: None, message });
+                return;
+            }
+            self.adopt_download(download, None);
+            if let Some(source) = self.ivars().downloads.ivars().sources.borrow_mut().get_mut(&download_key(download)) {
+                source.menu = Some(self.ivars().level);
+            }
+        }
+
+        /// The page's own `print()`. WebKit holds the page's script until the handler runs, so it runs once the sheet closes.
+        #[unsafe(method(_webView:printFrame:pdfFirstPageSize:completionHandler:))]
+        fn print_frame(&self, web_view: &WKWebView, frame: Option<&AnyObject>, _first_page: NSSize, handler: &DynBlock<dyn Fn()>) {
+            let state = self.ivars();
+            let window = web_view.window().filter(|w| !web_view.isHiddenOrHasHiddenAncestor() && w.attachedSheet().is_none());
+            let asks = !state.silenced.get() && !state.print_refused.get() && state.agent_gate.borrow().is_none() && state.committed_origin.borrow().is_some();
+            let Some(window) = window.filter(|_| asks && within_burst(&state.recent_prompts, PROMPT_BURST)) else { return handler.call(()) };
+            if state.print_watch.borrow().is_none() {
+                let refused = state.print_refused.clone();
+                *state.print_watch.borrow_mut() = crate::menu::on_page_use(web_view, NSEventMask::LeftMouseDown | NSEventMask::KeyDown, move || refused.set(false));
+            }
+            if !crate::webview::print(web_view, &window, frame, Some((self.retain(), handler.copy()))) {
+                handler.call(());
+            }
+        }
+
+        #[unsafe(method(printOperationDidRun:success:contextInfo:))]
+        fn did_print(&self, _operation: &AnyObject, success: Bool, context: *mut c_void) {
+            // SAFETY: `context` is the pair `webview::print` boxed for this one callback.
+            let (delegate, done) = *unsafe { Box::from_raw(context.cast::<PrintDone>()) };
+            self.ivars().print_refused.set(!success.as_bool());
+            done.call(());
+            let _ = Retained::autorelease_ptr(delegate);
         }
 
         #[unsafe(method(_webView:didFindMatches:forString:withMatchIndex:))]
@@ -579,24 +939,39 @@ define_class!(
                 let was = self.ivars().fullscreen.replace(state);
                 if was != state {
                     if holds_view(state) != holds_view(was) {
-                        crate::webview::round_corners(view, if holds_view(state) { 0. } else { self.ivars().corner.get() });
+                        // SAFETY: main-thread read of a live view.
+                        let extension = self.ivars().band.get().and_then(|band| unsafe { band.superview() });
+                        let square = holds_view(state) || extension.is_some_and(|e| view.isDescendantOf(&e));
+                        crate::webview::round_corners(view, if square { 0. } else { self.ivars().corner.get() });
                     }
                     self.emit(Event::FullScreen(shows_fullscreen(state)));
                 }
                 return;
             }
+            if key_path.is_some_and(|k| k.to_string() == crate::webview::TOP_COLOUR) {
+                self.colour_band(view);
+                self.sample_top(view);
+                return;
+            }
             if key_path.is_some_and(|k| k.to_string() == "underPageBackgroundColor") {
+                self.sample_edge(view);
                 self.emit(Event::PageColourChanged);
                 return;
             }
-            if key_path.is_some_and(|k| matches!(k.to_string().as_str(), "URL" | "canGoBack" | "canGoForward")) {
+            let ended = key_path.is_some_and(|k| k.to_string() == "loading");
+            if ended || key_path.is_some_and(|k| matches!(k.to_string().as_str(), "URL" | "canGoBack" | "canGoForward")) {
                 // Loads report their URL through `Committed`; this catches same-document changes
                 // such as pushState.
                 // SAFETY: main-thread reads of the observed, live web view.
                 let (loading, url, can_go_back, can_go_forward) = unsafe { (view.isLoading(), view.URL(), view.canGoBack(), view.canGoForward()) };
                 if !loading {
-                    self.ivars().history_step.take();
-                    if let Some(url) = to_url(url) {
+                    let (url, state) = (to_url(url), self.ivars());
+                    // A swipe or an extension steps without `history_step`.
+                    let stepped = !state.history_step.take().is_empty() || state.steps.get() != (can_go_back, can_go_forward);
+                    if ended && !stepped && *state.committed_url.borrow() == url {
+                        return;
+                    }
+                    if let Some(url) = url {
                         *self.ivars().committed_url.borrow_mut() = Some(url.clone());
                         self.emit(Event::UrlChanged { url, can_go_back, can_go_forward });
                     }
@@ -628,15 +1003,14 @@ define_class!(
             let url = to_url(unsafe { action.request() }.URL());
             // SAFETY: plain property read on the live action.
             let wants_download = unsafe { action.shouldPerformDownload() };
-            // Only a server redirect continues the load that started it. Without WebKit's private
-            // `_isRedirect` no hop counts as one.
-            // SAFETY: the selector exists on this action (checked first) and returns a BOOL.
-            let redirect = action.respondsToSelector(sel!(_isRedirect)) && unsafe { msg_send![action, _isRedirect] };
+            let redirect = redirected(action);
             let (mut history_step, mut link) = (Vec::new(), false);
             let from_shell = if is_main {
                 // A redirect hop of the load before must not use up the mark of the one the shell just started.
-                let mark = self.ivars().shell_load.borrow().clone().filter(|(expected, _)| Some(expected) == url.as_ref());
-                if mark.is_some() || !redirect {
+                let mark = self.ivars().shell_load.borrow().clone().filter(|mark| url.as_ref().is_some_and(|u| self.ivars().waiting.borrow().marked(mark, u)));
+                // A restored history asks for that load a time of its own when it was on its way in the view before.
+                let again = mark.is_some() && self.ivars().restored.take();
+                if !again && (mark.is_some() || !redirect && !self.ivars().waiting.borrow().waits()) {
                     self.ivars().shell_load.take();
                 }
                 history_step = self.ivars().history_step.take();
@@ -644,6 +1018,9 @@ define_class!(
                 let source_main = unsafe { action.sourceFrame() }.is_none_or(|f| unsafe { f.isMainFrame() });
                 self.ivars().main_initiated.set(source_main);
                 let from_shell = mark.is_some();
+                if !redirect {
+                    self.ivars().first_load.set(self.ivars().first_load.get().started(from_shell));
+                }
                 if from_shell {
                     self.ivars().silenced.set(false);
                     link = mark.is_some_and(|(_, link)| link);
@@ -653,6 +1030,23 @@ define_class!(
                 false
             };
             let state = self.ivars();
+            let mut own = None;
+            if is_main {
+                let pending = self.user_load_pending();
+                let next = nav_policy::Next { own: from_shell || redirect && pending, gesture: user_initiated(action) };
+                if !wants_download && state.waiting.borrow_mut().refuses(next) {
+                    handler.call((WKNavigationActionPolicy::Cancel, prefs));
+                    // WebKit drops a load it still asks about, without a word, once another asks.
+                    if !pending && !state.restored.take() {
+                        self.start_again(web_view);
+                    }
+                    return;
+                }
+                if next.own {
+                    // The user waits for it only if it may go on below.
+                    own = Some(state.waiting.take());
+                }
+            }
             // The gate runs for every frame and every redirect hop, before the branches below.
             let site = url.as_ref().map(|u| (state.site_for)(u));
             if let (Some(u), Some(site)) = (&url, site) {
@@ -670,6 +1064,16 @@ define_class!(
                 }
             }
             if !is_main {
+                if let Some(app) = url.as_ref().filter(|u| !wants_download && nav_policy::frame_external(u, user_initiated(action))) {
+                    let named = !redirect && knows_redirects(action) && state.provisional.get().is_none();
+                    // SAFETY: main-thread read of the live action; the frame comes back retained or nil.
+                    let origin = if named { unsafe { action.sourceFrame() }.and_then(|f| origin_of(&f)) } else { None };
+                    if state.agent_gate.borrow().is_none() && within_burst(&state.recent_prompts, PROMPT_BURST) {
+                        self.emit(Event::ExternalScheme { url: app.clone(), origin });
+                    }
+                    handler.call((WKNavigationActionPolicy::Cancel, prefs));
+                    return;
+                }
                 let top = state.committed_url.borrow().clone();
                 let allow = url.as_ref().is_some_and(|u| u.scheme() != "tarn" && nav_policy::file_subresource_allowed(u, top.as_ref()));
                 let policy = if allow && !wants_download {
@@ -678,6 +1082,9 @@ define_class!(
                     }
                     WKNavigationActionPolicy::Allow
                 } else {
+                    if wants_download {
+                        self.download_refused(nav_policy::FRAME_DOWNLOAD_BLOCKED);
+                    }
                     WKNavigationActionPolicy::Cancel
                 };
                 handler.call((policy, prefs));
@@ -699,8 +1106,8 @@ define_class!(
                 handler.call((WKNavigationActionPolicy::Cancel, prefs));
                 return;
             }
-            // SAFETY: plain property reads on the live action.
-            let (kind, modifiers) = unsafe { (action.navigationType(), action.modifierFlags()) };
+            // SAFETY: plain property read on the live action.
+            let kind = unsafe { action.navigationType() };
             // WebKit reports a script's `a.click()`, `form.submit()`, `history.back()` or
             // `location.reload()` with the same types as the user's, so only the shell's own loads
             // and history steps count as the user's.
@@ -729,6 +1136,11 @@ define_class!(
                     return;
                 }
                 Decision::Block => {
+                    if wants_download {
+                        self.download_refused(nav_policy::DOWNLOAD_ADDRESS_BLOCKED);
+                    } else {
+                        self.scheme_blocked(url);
+                    }
                     handler.call((WKNavigationActionPolicy::Cancel, prefs));
                     return;
                 }
@@ -739,27 +1151,35 @@ define_class!(
             let left = state.committed_origin.borrow().clone().or_else(|| state.web_origin.borrow().clone()).or_else(|| unsafe { action.sourceFrame() }.and_then(|f| origin_of(&f)));
             let left = left.and_then(|o| Url::parse(&o).ok());
             let private_network = left.as_ref().map_or(state.level, |p| (state.site_for)(p).level).policy().block_private_network;
-            if kind == WKNavigationType::LinkActivated && modifiers.contains(NSEventModifierFlags::Shift) && !wants_download {
-                // A peek is a window the page could open with a synthetic Shift-click: it gets
+            if let Some(open) = link_open(action).filter(|_| !wants_download) {
+                // A peek or tab is a window the page could open with a synthetic click: it gets
                 // the pop-up rules, their rate limit and, as the shell loads it, the S10 check here.
                 let opener = state.committed_origin.borrow().as_deref().and_then(|o| Url::parse(o).ok()).map_or(Site::new(state.level), |o| (state.site_for)(&o));
                 let local = nav_policy::into_private_network(&url, left.as_ref(), false, private_network);
-                if within_burst(&state.recent_popups, POPUP_BURST) && nav_policy::popup_allowed(opener, Some(site)) && !local {
-                    self.emit(Event::PeekLink(url, left));
+                let within = within_burst(&state.recent_popups, POPUP_BURST);
+                if within && nav_policy::popup_allowed(opener, Some(site)) && !local {
+                    self.emit(match open {
+                        LinkOpen::Peek => Event::PeekLink(url, left),
+                        LinkOpen::NewTab { background } => Event::OpenTab { url, from: left, background, split: false },
+                    });
                 } else {
                     if local {
                         self.emit(Event::Protected(Protection::LocalNetwork, None));
                     }
-                    self.emit(Event::PopupBlocked(Some(url)));
+                    if within || within_burst(&state.popup_notices, 1) {
+                        state.refused_link.replace(local.then(|| url.clone()));
+                        self.emit(Event::PopupBlocked(Some(url)));
+                    }
                 }
                 handler.call((WKNavigationActionPolicy::Cancel, prefs));
                 return;
             }
             // A navigation the old document starts while the user's load is pending is the page's own
             // (S5, S10): only hops of the navigation the shell itself started are credited to it.
-            let pending_user_load = state.provisional.get().is_some_and(|id| id != 0 && id == navigation_id(state.user_load.borrow().as_deref()));
-            let user_started = nav_policy::user_started(from_shell, link, history_step, redirect, pending_user_load);
-            if nav_policy::into_private_network(&url, left.as_ref(), user_started, private_network) {
+            let pending_user_load = self.user_load_pending();
+            let elsewhere = redirect && pending_user_load && state.opened_anyway.borrow_mut().as_mut().is_some_and(|a| !a.follow(&url));
+            let user_started = !elsewhere && nav_policy::user_started(from_shell, link, history_step, redirect, pending_user_load);
+            if nav_policy::into_private_network(&url, left.as_ref().filter(|_| !elsewhere), user_started, private_network) {
                 let message = nav_policy::LOCAL_NETWORK_BLOCKED.to_owned();
                 self.emit(Event::Protected(Protection::LocalNetwork, None));
                 self.emit(Event::Blocked { url, message, category: None });
@@ -769,6 +1189,9 @@ define_class!(
             if wants_download {
                 // SAFETY: frame info is valid for the duration of this call.
                 let from_main = unsafe { action.sourceFrame() }.is_some_and(|f| unsafe { f.isMainFrame() });
+                if !from_main {
+                    self.download_refused(nav_policy::FRAME_DOWNLOAD_BLOCKED);
+                }
                 let policy = if from_main && !state.no_downloads.get() { WKNavigationActionPolicy::Download } else { WKNavigationActionPolicy::Cancel };
                 handler.call((policy, prefs));
                 return;
@@ -789,6 +1212,12 @@ define_class!(
                         return self.ask_to_resend(web_view, url, preferences, go, handler);
                     }
                     self.continue_load(web_view, &url, preferences, go);
+                    if let Some(own) = own {
+                        state.waiting.replace(own);
+                        if !redirect {
+                            self.expect_start(web_view);
+                        }
+                    }
                     handler.call((WKNavigationActionPolicy::Allow, prefs));
                 }
             }
@@ -802,25 +1231,34 @@ define_class!(
             handler: &DynBlock<dyn Fn(WKNavigationResponsePolicy)>,
         ) {
             // SAFETY: WebKit hands us a live navigation response on the main thread.
-            let (main, download) = unsafe {
-                (response.isForMainFrame(), !response.canShowMIMEType() || is_attachment(&response.response()))
+            let (main, download, empty) = unsafe {
+                let answer = response.response();
+                (response.isForMainFrame(), !response.canShowMIMEType() || is_attachment(&answer), is_empty(&answer))
             };
-            let policy = match (download, main && self.ivars().main_initiated.get() && !self.ivars().no_downloads.get()) {
+            let from_main = main && self.ivars().main_initiated.get();
+            if download && !from_main {
+                self.download_refused(nav_policy::FRAME_DOWNLOAD_BLOCKED);
+            }
+            let policy = match (download, from_main && !self.ivars().no_downloads.get()) {
                 (false, _) => WKNavigationResponsePolicy::Allow,
                 (true, true) => WKNavigationResponsePolicy::Download,
                 (true, false) => WKNavigationResponsePolicy::Cancel,
             };
+            if main && (empty || policy != WKNavigationResponsePolicy::Allow) && self.user_load_pending() {
+                self.let_go();
+            }
             handler.call((policy,));
         }
 
         #[unsafe(method(webView:navigationAction:didBecomeDownload:))]
-        fn action_became_download(&self, _web_view: &WKWebView, _action: &WKNavigationAction, download: &WKDownload) {
-            self.adopt_download(download);
+        fn action_became_download(&self, _web_view: &WKWebView, action: &WKNavigationAction, download: &WKDownload) {
+            // Only a redirect hop is the pending load; a download the page starts beside one is not.
+            self.adopt_download(download, self.ivars().provisional.get().filter(|_| redirected(action)));
         }
 
         #[unsafe(method(webView:navigationResponse:didBecomeDownload:))]
         fn response_became_download(&self, _web_view: &WKWebView, _response: &WKNavigationResponse, download: &WKDownload) {
-            self.adopt_download(download);
+            self.adopt_download(download, self.ivars().provisional.get());
         }
 
         #[unsafe(method(webView:didReceiveAuthenticationChallenge:completionHandler:))]
@@ -867,17 +1305,21 @@ define_class!(
             // its challenge arrives.
             let origin = challenger.as_ref().and_then(serialized_origin);
             // A refused certificate request goes on without one, which servers that only ask for
-            // a certificate optionally accept.
+            // a certificate optionally accept; a refused sign-in shows the server's own refusal page.
             let refuse = if client_certificate {
                 NSURLSessionAuthChallengeDisposition::PerformDefaultHandling
             } else {
-                NSURLSessionAuthChallengeDisposition::CancelAuthenticationChallenge
+                NSURLSessionAuthChallengeDisposition::RejectProtectionSpace
             };
             let Some(origin) = origin.filter(|o| page.as_ref().and_then(serialized_origin).as_ref() == Some(o)) else {
                 handler.call((refuse, std::ptr::null_mut()));
                 return;
             };
-            if previous_failures(challenge) >= MAX_AUTH_ATTEMPTS {
+            let failures = previous_failures(challenge);
+            if failures >= MAX_AUTH_ATTEMPTS {
+                if http_auth && let Some(url) = page {
+                    self.emit(Event::Blocked { url, message: crate::view_policy::SIGN_IN_STOPPED.to_owned(), category: None });
+                }
                 handler.call((refuse, std::ptr::null_mut()));
                 return;
             }
@@ -906,7 +1348,7 @@ define_class!(
                 (PromptKind::ClientCertificate { names }, Reply::Certificate(handler.copy(), ask))
             } else {
                 let realm = space.realm().map(|r| r.to_string()).unwrap_or_default();
-                (PromptKind::Credentials { realm }, Reply::Credentials(handler.copy()))
+                (PromptKind::Credentials { realm, failed: failures > 0 }, Reply::Credentials(handler.copy()))
             };
             let prompt = Prompt {
                 origin,
@@ -926,7 +1368,7 @@ define_class!(
             let id = navigation_id(navigation);
             self.ivars().provisional.set(Some(id));
             self.ivars().certificates.borrow_mut().next_page();
-            if navigation_id(self.ivars().user_load.borrow().as_deref()) != id {
+            if navigation_id(self.ivars().user_load.borrow().as_deref()) != id && !self.ivars().waiting.borrow().waits() {
                 self.ivars().user_load.take();
             }
             self.emit(Event::Loading(true));
@@ -935,10 +1377,15 @@ define_class!(
         #[unsafe(method(webView:didCommitNavigation:))]
         fn did_commit(&self, web_view: &WKWebView, navigation: Option<&WKNavigation>) {
             self.settle(navigation);
+            self.ivars().waiting.borrow_mut().cover(false);
+            self.ivars().first_load.set(FirstLoad::Over);
             self.ivars().silenced.set(false);
-            self.ivars().user_navigation.set(false);
+            if self.ivars().user_navigation.replace(false) {
+                self.ivars().print_refused.set(false);
+            }
             self.ivars().history_step.take();
             self.run_after_commit();
+            self.ivars().top_row.take();
             crate::tarn_webkit::committed(web_view);
             // SAFETY: main-thread read of a live web view.
             let committed = to_url(unsafe { web_view.URL() });
@@ -955,6 +1402,8 @@ define_class!(
 
         #[unsafe(method(webView:didFinishNavigation:))]
         fn did_finish(&self, web_view: &WKWebView, _navigation: Option<&WKNavigation>) {
+            self.sample_top(web_view);
+            self.follow_edge(web_view);
             if let Some((url, title, back, forward)) = page_state(web_view) {
                 self.emit(Event::Finished { url, title, can_go_back: back, can_go_forward: forward });
             }
@@ -962,9 +1411,15 @@ define_class!(
 
         #[unsafe(method(webView:didFailProvisionalNavigation:withError:))]
         fn did_fail_provisional(&self, web_view: &WKWebView, navigation: Option<&WKNavigation>, error: &NSError) {
+            if self.restarts(web_view, navigation, error) {
+                return;
+            }
             self.settle(navigation);
             self.run_after_commit();
-            self.failed(web_view, error);
+            // The user's next load already replaced this one, whose error would stand for that.
+            if self.ivars().user_load.borrow().is_none() {
+                self.failed(web_view, error);
+            }
         }
 
         #[unsafe(method(webView:didFailNavigation:withError:))]
@@ -974,6 +1429,7 @@ define_class!(
 
         #[unsafe(method(webViewWebContentProcessDidTerminate:))]
         fn process_terminated(&self, _web_view: &WKWebView) {
+            self.let_go();
             self.emit(Event::ContentProcessTerminated);
         }
     }
@@ -1066,10 +1522,16 @@ define_class!(
                     }
                     return std::ptr::null_mut();
                 }
-                Decision::Block => return std::ptr::null_mut(),
+                Decision::Block => {
+                    url.into_iter().for_each(|url| self.scheme_blocked(url));
+                    return std::ptr::null_mut();
+                }
             }
             let state = self.ivars();
             if !within_burst(&state.recent_popups, POPUP_BURST) {
+                if within_burst(&state.popup_notices, 1) {
+                    self.emit(Event::PopupBlocked(url));
+                }
                 return std::ptr::null_mut();
             }
             // The page on screen opens the window; `URL` already names a pending navigation's target (S5).
@@ -1091,9 +1553,13 @@ define_class!(
                 self.emit(Event::PopupBlocked(url));
                 return std::ptr::null_mut();
             }
-            if split {
+            let beside = match link_open(action) {
+                Some(LinkOpen::NewTab { background }) => Some(background),
+                _ => None,
+            };
+            if split || beside.is_some() {
                 if let Some(url) = url {
-                    self.emit(Event::OpenTab { url, from: shown, background: false, split: true });
+                    self.emit(Event::OpenTab { url, from: shown, background: !split && beside == Some(true), split });
                 }
                 return std::ptr::null_mut();
             }
@@ -1110,6 +1576,7 @@ define_class!(
                 agent_gate: RefCell::new(state.agent_gate.borrow().clone()),
                 no_downloads: Cell::new(state.no_downloads.get()),
                 cert_exceptions: state.cert_exceptions.clone(),
+                first_load: Cell::new(FirstLoad::of_popup(url.as_ref())),
                 ..DelegateState::new(Rc::new(|_| {}), state.site_for.clone(), state.level, state.filtered, state.downloads.clone(), true)
             };
             // SAFETY: WebKit supplies a live configuration on the main thread.
@@ -1129,11 +1596,12 @@ define_class!(
                 fresh
             });
             // SAFETY: main thread; the popup has its own preferences and retains WebKit's configuration.
-            let view = unsafe {
+            unsafe {
                 crate::webview::set_local_inspector(&prefs, false);
                 configuration.setPreferences(&prefs);
-                WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), NSRect::ZERO, configuration)
-            };
+            }
+            // WebKit requires the returned view to use this configuration.
+            let view = crate::page_view::new(mtm, configuration);
             let delegate = Delegate::new(mtm, popup_state);
             delegate.attach(&view);
             let ptr = Retained::autorelease_return(view.clone());
@@ -1146,6 +1614,202 @@ define_class!(
 );
 
 impl Delegate {
+    pub(crate) fn band(&self, view: &WKWebView) -> &NSBox {
+        let band = self.ivars().band.get_or_init(|| {
+            let band = NSBox::new(view.mtm());
+            band.setBoxType(NSBoxType::Custom);
+            band.setTitlePosition(NSTitlePosition::NoTitle);
+            band.setBorderWidth(0.);
+            band.setHidden(true);
+            band
+        });
+        self.colour_band(view);
+        band
+    }
+
+    fn colour_band(&self, view: &WKWebView) {
+        let Some(band) = self.ivars().band.get() else { return };
+        let colour = crate::webview::top_colour(view).or_else(|| self.ivars().top_row.borrow().clone());
+        band.setHidden(colour.is_none());
+        if let Some(colour) = colour {
+            band.setFillColor(&colour);
+        }
+    }
+
+    pub(crate) fn sample_top(&self, view: &WKWebView) {
+        if !self.ivars().samples_top.get() || crate::webview::top_colour(view).is_some() {
+            return;
+        }
+        let (this, page) = (Weak::new(self), Weak::new(view));
+        crate::webview::top_row(view, move |colour| {
+            let (Some(this), Some(page)) = (this.load(), page.load()) else { return };
+            this.ivars().top_row.replace(colour);
+            this.colour_band(&page);
+        });
+    }
+
+    /// What covers the page's continued edge beside `page` in a bed that is `wide`: one view on
+    /// each side around a sheet `inset` from the window's edges with corners of `radius`, on which it
+    /// does not lie, and one below the page. They go on with the colours of the page's own edges.
+    pub(crate) fn margins(&self, view: &WKWebView, page: NSRect, wide: f64, (inset, radius): (f64, f64)) -> &[Retained<NSView>; 3] {
+        let state = self.ivars();
+        let margins = state.margins.get_or_init(|| {
+            [(); 3].map(|()| {
+                let margin = NSView::new(view.mtm());
+                margin.setWantsLayer(true);
+                margin
+            })
+        });
+        let (NSPoint { x, y }, bottom, after) = (page.origin, page.origin.y + page.size.height, page.origin.x + page.size.width);
+        let left = NSRect::new(NSPoint::ZERO, NSSize::new(x, bottom));
+        let right = NSRect::new(NSPoint::new(after, y), NSSize::new((wide - after).max(0.), page.size.height));
+        margins[0].setHidden(x <= 0.);
+        margins[2].setHidden(right.size.width <= 0.);
+        margins[1].setFrame(NSRect::new(NSPoint::new(x, bottom), NSSize::new(page.size.width, FOOT)));
+        let sheet = (page, wide, inset, radius);
+        if state.sheet.replace(sheet) != sheet {
+            // Below a bar the sheet starts with the page.
+            let top = if y > 0. { 0. } else { inset };
+            for (margin, frame, insets) in [(&margins[0], left, [inset, inset, 0., inset]), (&margins[2], right, [0., top, inset, inset])] {
+                margin.setFrame(frame);
+                if let Some(layer) = margin.layer() {
+                    // SAFETY: a fresh layer, which no other layer has.
+                    unsafe { layer.setMask(Some(&crate::webview::around_sheet(frame.size, insets, radius))) };
+                }
+            }
+            self.sample_edge(view);
+        }
+        if state.page_use.borrow().is_none() {
+            let (this, page) = (Weak::new(self), Weak::new(view));
+            let mask = NSEventMask::ScrollWheel | NSEventMask::KeyDown | NSEventMask::LeftMouseUp;
+            *state.page_use.borrow_mut() = EventMonitor::watching(mask, move |_| {
+                if let (Some(this), Some(page)) = (this.load(), page.load()) {
+                    this.follow_edge(&page);
+                }
+            });
+        }
+        margins
+    }
+
+    /// Nothing tells that a page scrolled or changed its colours, so its edge is read again for a
+    /// moment after it loaded or shows and after each use of the window, and not at rest.
+    pub(crate) fn follow_edge(&self, view: &WKWebView) {
+        let state = self.ivars();
+        let edge = state.edge.get();
+        state.edge.set(Edge { until: Some(Instant::now() + EDGE_SETTLES), ..edge });
+        if !edge.busy {
+            self.sample_edge(view);
+        }
+    }
+
+    pub(crate) fn sample_edge(&self, view: &WKWebView) {
+        let state = self.ivars();
+        let Some(margins) = state.margins.get() else { return };
+        // SAFETY: main-thread read of a live view.
+        let bed = unsafe { margins[1].superview() };
+        let shows = bed.is_some_and(|bed| !margins[0].isHidden() || !margins[2].isHidden() || margins[1].frame().origin.y < bed.bounds().size.height);
+        if !shows {
+            return;
+        }
+        if view.isHiddenOrHasHiddenAncestor() {
+            return;
+        }
+        let edge = state.edge.get();
+        if edge.busy {
+            return state.edge.set(Edge { again: true, ..edge });
+        }
+        state.edge.set(Edge { busy: true, again: false, ..edge });
+        // SAFETY: main-thread read of a live web view's colour.
+        let colour = unsafe { view.underPageBackgroundColor() };
+        crate::webview::fill_ahead(view, &colour);
+        for margin in margins {
+            margin.layer().into_iter().for_each(|l| l.setBackgroundColor(Some(&colour.CGColor())));
+        }
+        if !margins[2].isHidden() {
+            let after = Weak::from_retained(&margins[2]);
+            crate::webview::side_edge(view, true, move |image| {
+                let (Some(layer), Some(image)) = (after.load().and_then(|m| m.layer()), image.and_then(|(picture, _)| picture.CGImage())) else { return };
+                // SAFETY: a layer's contents may be a CGImage.
+                unsafe { layer.setContents(Some(image.as_ref())) };
+            });
+        }
+        let (this, page) = (Weak::new(self), Weak::new(view));
+        crate::webview::side_edge(view, false, move |image| {
+            let (Some(this), Some(page)) = (this.load(), page.load()) else { return };
+            if let Some((image, rows)) = image {
+                this.show_edge(&page, &image, rows);
+            }
+            let (this, page) = (Weak::new(&*this), Weak::new(&*page));
+            let next = RcBlock::new(move |_: NonNull<NSTimer>| {
+                let (Some(this), Some(page)) = (this.load(), page.load()) else { return };
+                let edge = this.ivars().edge.get();
+                this.ivars().edge.set(Edge { busy: false, ..edge });
+                if edge.again || edge.until.is_some_and(|until| Instant::now() < until) {
+                    this.sample_edge(&page);
+                }
+            });
+            // SAFETY: the timer runs its block once, on the main thread's run loop.
+            unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(EDGE_STEP, false, &next) };
+        });
+    }
+
+    fn show_edge(&self, view: &WKWebView, picture: &NSBitmapImageRep, edge: Vec<Pixel>) {
+        self.tell_edge(view, picture);
+        let state = self.ivars();
+        let Some([margin, foot, _]) = state.margins.get() else { return };
+        if *state.edge_rows.borrow() == edge {
+            return;
+        }
+        let fades = state.edge_rows.replace(edge).len() == state.edge_rows.borrow().len();
+        let Some((image, rows)) = picture.CGImage().map(|i| (i, picture.pixelsHigh())) else { return };
+        for layer in [margin, foot].into_iter().filter_map(|m| m.layer()) {
+            if fades {
+                let fade = CATransition::new();
+                fade.setDuration(EDGE_STEP);
+                // SAFETY: a constant QuartzCore exports.
+                fade.setTimingFunction(Some(&CAMediaTimingFunction::functionWithName(unsafe { kCAMediaTimingFunctionLinear })));
+                layer.addAnimation_forKey(&fade, Some(objc2_foundation::ns_string!("edge")));
+            }
+            // SAFETY: a layer's contents may be a CGImage.
+            unsafe { layer.setContents(Some(image.as_ref())) };
+        }
+        if let Some(layer) = foot.layer() {
+            layer.setContentsRect(NSRect::new(NSPoint::ZERO, NSSize::new(1., 1. / rows as f64)));
+        }
+    }
+
+    /// Tells the shell the page's colour beside the address field; soon after the last time, later.
+    fn tell_edge(&self, view: &WKWebView, picture: &NSBitmapImageRep) {
+        let srgb = NSColorSpace::sRGBColorSpace();
+        let scale = picture.pixelsHigh() as f64 / view.frame().size.height.max(1.);
+        let seen: Vec<[f64; 3]> = BESIDE_FIELD
+            .step_by(8)
+            .filter_map(|y| picture.colorAtX_y(0, (y as f64 * scale) as isize)?.colorUsingColorSpace(&srgb))
+            .map(|c| [c.redComponent(), c.greenComponent(), c.blueComponent()])
+            .collect();
+        if seen.is_empty() {
+            return;
+        }
+        let mean = |n: usize| (seen.iter().map(|c| c[n]).sum::<f64>() / seen.len() as f64 * 255.).round() as u32;
+        let (state, colour) = (self.ivars(), mean(0) << 24 | mean(1) << 16 | mean(2) << 8 | 0xff);
+        // Its reading goes on until then, so what is left out now comes once the page rests.
+        let moves = state.edge.get().until.is_some_and(|until| until.saturating_duration_since(Instant::now()) > EDGE_SETTLES / 2);
+        match state.edge_told.get() {
+            Some((told, _)) if !differs(told, colour, moves) => {}
+            Some((_, at)) if at.elapsed() < if moves { TOLD * 4 } else { TOLD } => state.edge.set(Edge { again: true, ..state.edge.get() }),
+            _ => {
+                state.edge_told.set(Some((colour, Instant::now())));
+                self.emit(Event::EdgeColourChanged(colour));
+            }
+        }
+    }
+
+    fn scheme_blocked(&self, url: Url) {
+        if within_burst(&self.ivars().recent_prompts, PROMPT_BURST) {
+            self.emit(Event::Blocked { message: nav_policy::scheme_blocked_notice(&url), url, category: None });
+        }
+    }
+
     /// Answers only the find still running: a late result for an older text is dropped.
     fn report_found(&self, text: &NSString, count: usize, current: Option<usize>) {
         let found = self.ivars().found.borrow().as_ref().filter(|(running, _)| *running == text.to_string()).map(|(_, found)| found.clone());
@@ -1161,6 +1825,7 @@ impl Delegate {
     }
 
     pub(crate) fn attach(&self, view: &WKWebView) {
+        *self.ivars().view.borrow_mut() = Weak::new(view);
         // SAFETY: main-thread setup; the WebView or Popup that owns `view` also owns this
         // delegate, and clears both references before dropping it.
         unsafe {
@@ -1192,7 +1857,102 @@ impl Delegate {
         }
         if navigation_id(self.ivars().user_load.borrow().as_deref()) == id {
             self.ivars().user_load.take();
+            if self.ivars().waiting.borrow_mut().end().is_some() {
+                self.ivars().shell_load.take();
+            }
         }
+    }
+
+    fn user_load_pending(&self) -> bool {
+        let (state, id) = (self.ivars(), navigation_id(self.ivars().user_load.borrow().as_deref()));
+        id != 0 && state.provisional.get() == Some(id)
+    }
+
+    /// Starts the user's load again if the page on screen had it cancelled, as WebKit lets a page
+    /// of the same process do without asking. True when it will.
+    fn restarts(&self, web_view: &WKWebView, navigation: Option<&WKNavigation>, error: &NSError) -> bool {
+        let (state, id) = (self.ivars(), navigation_id(navigation));
+        if !matches!(error.code(), CANCELLED | INTERRUPTED) || id == 0 || navigation_id(state.user_load.borrow().as_deref()) != id {
+            return false;
+        }
+        if !state.waiting.borrow().waits() {
+            return false;
+        }
+        state.provisional.set(None);
+        self.start_again(web_view);
+        true
+    }
+
+    /// Loads the user's address again in a moment, unless its load is on its way by then.
+    fn start_again(&self, web_view: &WKWebView) {
+        if self.ivars().checking.replace(true) {
+            return;
+        }
+        let (tab, view) = (Weak::new(self), Weak::from_retained(&web_view.retain()));
+        let again = RcBlock::new(move |_: NonNull<NSTimer>| {
+            let (Some(tab), Some(view)) = (tab.load(), view.load()) else { return };
+            let state = tab.ivars();
+            state.checking.set(false);
+            if !state.waiting.borrow().waits() || tab.user_load_pending() {
+                return;
+            }
+            if let Some(leave) = state.leave.borrow().clone() {
+                let url = state.waiting.borrow_mut().leaves();
+                if let Some(url) = url {
+                    state.checking.set(true);
+                    return leave(url);
+                }
+            }
+            let Some((url, _)) = state.waiting.borrow_mut().again() else {
+                let url = state.waiting.borrow_mut().end();
+                state.user_navigation.set(false);
+                return tab.refuse(url, "This address did not load.".into());
+            };
+            *state.shell_load.borrow_mut() = Some((url.clone(), false));
+            *state.user_load.borrow_mut() = crate::webview::load_url(&view, &url);
+            tab.expect_start(&view);
+        });
+        // SAFETY: a main-thread timer whose block runs once on this run loop.
+        unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(RESTART_AFTER, false, &again) };
+    }
+
+    /// Looks whether the user's load began: a page that stops its loads just then has WebKit drop it
+    /// without a word. One that only takes long is left alone.
+    fn expect_start(&self, web_view: &WKWebView) {
+        let state = self.ivars();
+        let within = state.waiting.borrow().starts_within();
+        let (Some(within), Some(load)) = (within, state.user_load.borrow().clone()) else { return };
+        let (tab, view) = (Weak::new(self), Weak::from_retained(&web_view.retain()));
+        let look = RcBlock::new(move |_: NonNull<NSTimer>| {
+            let (Some(this), Some(page)) = (tab.load(), view.load()) else { return };
+            let expected = |tab: &Self, load: &WKNavigation| {
+                navigation_id(tab.ivars().user_load.borrow().as_deref()) == navigation_id(Some(load)) && !tab.user_load_pending()
+            };
+            if !expected(&this, &load) {
+                return;
+            }
+            if has_next_process(&page) {
+                return this.expect_start(&page);
+            }
+            // The page's process answers in order, so a load it still had to begin has begun by its answer.
+            let (tab, view, load) = (tab.clone(), view.clone(), load.clone());
+            let answered = RcBlock::new(move |_: *mut AnyObject, _: *mut NSError| {
+                if let (Some(tab), Some(view)) = (tab.load(), view.load())
+                    && expected(&tab, &load)
+                {
+                    tab.start_again(&view);
+                }
+            });
+            // SAFETY: main-thread call on a live web view; WebKit copies the block.
+            unsafe { page.evaluateJavaScript_completionHandler(&NSString::from_str("0"), Some(&answered)) };
+        });
+        // SAFETY: a main-thread timer whose block runs once on this run loop.
+        unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(within, false, &look) };
+    }
+
+    /// The user does something else than wait for the load.
+    pub(crate) fn let_go(&self) {
+        self.ivars().waiting.take();
     }
 
     pub(crate) fn run_after_commit(&self) {
@@ -1212,7 +1972,17 @@ impl Delegate {
         self.ivars().committed_url.borrow().clone()
     }
 
+    pub(crate) fn take_refused_link(&self, url: &Url) -> bool {
+        self.ivars().refused_link.borrow_mut().take_if(|u| u == url).is_some()
+    }
+
+    pub(crate) fn mark_opened_anyway(&self, url: &Url, word: nav_policy::OpenedAnyway) {
+        self.mark_shell_load(url);
+        *self.ivars().opened_anyway.borrow_mut() = Some(word);
+    }
+
     pub(crate) fn mark_shell_load(&self, url: &Url) {
+        self.ivars().opened_anyway.take();
         *self.ivars().shell_load.borrow_mut() = Some((url.clone(), false));
     }
 
@@ -1224,8 +1994,23 @@ impl Delegate {
         }
     }
 
-    pub(crate) fn set_user_load(&self, navigation: Option<Retained<WKNavigation>>) {
-        *self.ivars().user_load.borrow_mut() = navigation;
+    /// The shell started `url` for the user; `navigation` is `None` if WebKit did not.
+    pub(crate) fn set_user_load(&self, navigation: Option<Retained<WKNavigation>>, url: &Url) {
+        self.wait_for_load(navigation, |waiting| waiting.begin(url.clone()));
+    }
+
+    pub(crate) fn wait_for_load(&self, navigation: Option<Retained<WKNavigation>>, begin: impl FnOnce(&mut nav_policy::UserLoad)) {
+        let state = self.ivars();
+        state.checking.set(false);
+        state.restored.set(false);
+        match navigation.is_some() {
+            true => begin(&mut state.waiting.borrow_mut()),
+            false => self.let_go(),
+        }
+        *state.user_load.borrow_mut() = navigation;
+        if let Some(view) = state.view.borrow().load() {
+            self.expect_start(&view);
+        }
     }
 
     pub(crate) fn refuse(&self, url: Option<Url>, message: String) {
@@ -1234,6 +2019,61 @@ impl Delegate {
 
     pub(crate) fn set_history_step(&self, urls: Vec<Url>) {
         *self.ivars().history_step.borrow_mut() = urls;
+    }
+
+    pub(crate) fn set_search_menu(&self, label: Option<String>) {
+        *self.ivars().search_menu.borrow_mut() = Some(label);
+    }
+
+    pub(crate) fn set_plain_menu(&self) {
+        self.ivars().plain_menu.set(true);
+    }
+
+    pub(crate) fn set_page_entries(&self, on: bool) {
+        self.ivars().page_entries.set(on);
+    }
+
+    fn add_page_entries(&self, web_view: &WKWebView, menu: &NSMenu, ctx: &crate::tarn_ext::MenuContext) {
+        let mtm = self.mtm();
+        // SAFETY: main-thread reads of the live web view.
+        let (back, forward) = unsafe { (web_view.canGoBack(), web_view.canGoForward()) };
+        if ctx.selection.is_none() && !ctx.editable && ctx.link.is_none() && ctx.src.is_none() {
+            let steps = [("Back", "WKMenuItemIdentifierGoBack", sel!(goBack:), back), ("Forward", "WKMenuItemIdentifierGoForward", sel!(goForward:), forward)];
+            for (at, (title, id, action, can)) in (0..).zip(steps) {
+                if webkit_item(menu, id).is_some() {
+                    continue;
+                }
+                // SAFETY: `goBack:` and `goForward:` are WKWebView's own actions with the `(id)sender` signature AppKit
+                // sends; the menu holds its target weakly, and the view shows the menu.
+                let item = unsafe {
+                    let item =
+                        NSMenuItem::initWithTitle_action_keyEquivalent(NSMenuItem::alloc(mtm), &NSString::from_str(title), Some(action), &NSString::new());
+                    item.setTarget(Some(web_view));
+                    item
+                };
+                item.setEnabled(can);
+                menu.insertItem_atIndex(&item, at);
+            }
+        }
+        // SAFETY: `zapElement:` is implemented above with the `(id)sender` signature AppKit sends;
+        // the menu holds its target weakly, and WebKit keeps this delegate while it shows a menu.
+        let zap = unsafe {
+            let item = NSMenuItem::initWithTitle_action_keyEquivalent(
+                NSMenuItem::alloc(mtm),
+                &NSString::from_str(crate::view_policy::ZAP_ELEMENT),
+                Some(sel!(zapElement:)),
+                &NSString::new(),
+            );
+            item.setTarget(Some(self));
+            item
+        };
+        match webkit_item(menu, "WKMenuItemIdentifierInspectElement") {
+            Some(inspect) => menu.insertItem_atIndex(&zap, menu.indexOfItem(&inspect)),
+            None => {
+                menu.addItem(&NSMenuItem::separatorItem(mtm));
+                menu.addItem(&zap);
+            }
+        }
     }
 
     pub(crate) fn set_assistant_menu(&self, commands: Option<Vec<String>>) {
@@ -1365,6 +2205,15 @@ impl Delegate {
     }
 
     pub(crate) fn emit(&self, event: Event) {
+        if let Event::Committed { can_go_back, can_go_forward, .. }
+        | Event::Finished { can_go_back, can_go_forward, .. }
+        | Event::UrlChanged { can_go_back, can_go_forward, .. } = event
+        {
+            self.ivars().steps.set((can_go_back, can_go_forward));
+        }
+        if event.covers() && self.ivars().leave.borrow().is_some() {
+            self.ivars().waiting.borrow_mut().cover(true);
+        }
         if let Some(pending) = self.ivars().pending.borrow_mut().as_mut() {
             pending.push(event);
             return;
@@ -1421,7 +2270,7 @@ impl Delegate {
             return;
         }
         if !within_burst(&state.recent_downloads, DOWNLOAD_BURST) {
-            self.emit(Event::DownloadFailed { id: None, message: "Too many downloads from this page; blocked.".into() });
+            self.emit(Event::DownloadFailed { id: None, message: downloads::TOO_MANY.into() });
             return;
         }
         let bytes = data.to_vec();
@@ -1447,14 +2296,88 @@ impl Delegate {
 
     /// A download the shell started from this view, checked as one the page started.
     pub(crate) fn adopt_requested(&self, download: &WKDownload, requested: downloads::Requested, https_only: bool) {
-        self.adopt_download(download);
+        self.adopt_download(download, None);
         let downloads = &self.ivars().downloads;
         if downloads.ivars().sources.borrow().contains_key(&download_key(download)) {
             downloads.ivars().requested.borrow_mut().insert(download_key(download), (requested, https_only));
         }
     }
 
-    fn adopt_download(&self, download: &WKDownload) {
+    /// Tells the user why the page's download was refused, at most once per burst; a view that
+    /// refuses every download stays silent.
+    fn download_refused(&self, why: &str) {
+        let state = self.ivars();
+        if !state.no_downloads.get() && within_burst(&state.download_notices, 1) {
+            self.emit(Event::DownloadFailed { id: None, message: why.to_owned() });
+        }
+    }
+
+    fn awaits_nothing_but(&self, load: Option<usize>) -> bool {
+        self.ivars().provisional.get().is_none_or(|id| Some(id) == load)
+    }
+
+    /// The page's load was a download; the shell closes a pop-up that has nothing else to show.
+    /// `WKDownload::webView` is no help here: it names the opener's view when the opener sent the pop-up on.
+    fn became_download(&self, load: Option<usize>) {
+        let state = self.ivars();
+        // The tab is on its way to another page by now, for example after the question to keep the file.
+        if !self.awaits_nothing_but(load) {
+            return;
+        }
+        if state.first_load.get() == FirstLoad::Running {
+            return self.emit(Event::OnlyDownloaded);
+        }
+        // A blank pop-up its opener sent to the file, unless the opener wrote a page into it.
+        // SAFETY: main-thread read of a live web view.
+        let view = state.view.borrow().load().filter(|v| !unsafe { v.canGoBack() });
+        let blank = state.committed_url.borrow().as_ref().is_some_and(|u| u.scheme() == "about");
+        if let Some(view) = view.filter(|_| blank && state.level != ShieldLevel::Lockdown) {
+            let tab = Weak::new(self);
+            crate::webview::run_isolated(&view, "return document.body?.hasChildNodes() || document.title ? '' : 'empty'", move |answer| {
+                if let Some(tab) = tab.load().filter(|tab| answer == "empty" && tab.awaits_nothing_but(load)) {
+                    tab.emit(Event::OnlyDownloaded);
+                }
+            });
+        }
+    }
+
+    fn menu_refusal(&self, url: &Url, main_frame: Option<bool>) -> Option<String> {
+        let state = self.ivars();
+        if let Some(why) = nav_policy::menu_frame_refusal(main_frame) {
+            return Some(why.to_owned());
+        }
+        if state.agent_gate.borrow().as_ref().is_some_and(|gate| !gate(url)) {
+            return Some("The agent in this tab may not use that site.".to_owned());
+        }
+        nav_policy::menu_download_refusal(url, state.committed_url.borrow().as_ref(), state.level, &state.site_for)
+    }
+
+    /// WebKit requests a file picked in its menu before it tells anyone, so an entry whose address
+    /// is refused only says why.
+    fn refuse_menu_downloads(&self, web_view: &WKWebView, element: &AnyObject, items: &NSArray<NSMenuItem>) {
+        // SAFETY: main-thread read of a live frame info.
+        let main = hit_test(element).and_then(|hit| hit_frame(&hit)).map(|f| unsafe { f.isMainFrame() });
+        self.ivars().menu_main_frame.set(main);
+        for item in items {
+            let link = match item.identifier().map(|id| id.to_string()).as_deref() {
+                Some("WKMenuItemIdentifierDownloadLinkedFile") => true,
+                Some("WKMenuItemIdentifierDownloadImage" | "WKMenuItemIdentifierDownloadMedia") => false,
+                _ => continue,
+            };
+            let ctx = menu_context(web_view, element, false);
+            let url = if link { ctx.link } else { ctx.src.map(|(url, _)| url) };
+            let Some(why) = url.and_then(|u| self.menu_refusal(&u, main)) else { continue };
+            // SAFETY: `refuseDownload:` is implemented above with the `(id)sender` signature AppKit sends;
+            // the menu holds its target weakly, and WebKit keeps this delegate for as long as the view shows a menu.
+            unsafe {
+                item.setTarget(Some(self));
+                item.setAction(Some(sel!(refuseDownload:)));
+                item.setRepresentedObject(Some(&NSString::from_str(&why)));
+            }
+        }
+    }
+
+    fn adopt_download(&self, download: &WKDownload, load: Option<usize>) {
         let state = self.ivars();
         if state.no_downloads.get() {
             // SAFETY: cancelling a live download before it has a delegate or a destination.
@@ -1463,13 +2386,21 @@ impl Delegate {
         if !within_burst(&state.recent_downloads, DOWNLOAD_BURST) {
             // SAFETY: cancelling a live download; no completion handler needed.
             unsafe { download.cancel(None) };
-            self.emit(Event::DownloadFailed { id: None, message: "Too many downloads from this page; blocked.".into() });
+            self.emit(Event::DownloadFailed { id: None, message: downloads::TOO_MANY.into() });
+            self.became_download(load);
             return;
         }
-        // SAFETY: WebKit holds the download delegate weakly; it is owned by the profile's
-        // DataStore, which lives as long as the app, so it outlives every download.
+        // SAFETY: WebKit holds the download delegate weakly; it is owned by the profile's DataStore
+        // and by itself while a download saves.
         unsafe { download.setDelegate(Some(ProtocolObject::from_ref(&*state.downloads))) };
-        let source = DownloadSource { site_for: state.site_for.clone(), page: state.committed_url.borrow().clone(), tab: Weak::new(self) };
+        let source = DownloadSource {
+            site_for: state.site_for.clone(),
+            page: state.committed_url.borrow().clone(),
+            tab: Weak::new(self),
+            load,
+            menu: None,
+            flagged: Vec::new(),
+        };
         state.downloads.ivars().sources.borrow_mut().insert(download_key(download), source);
     }
 
@@ -1636,7 +2567,8 @@ define_class!(
                 None => {
                     let source = self.ivars().sources.borrow_mut().remove(&download_key(download));
                     let page = source.as_ref().and_then(|s| s.page.clone());
-                    (source, vec![url.clone(), to_url(response.URL()), page])
+                    let flagged = source.as_ref().map(|s| s.flagged.clone()).unwrap_or_default();
+                    (source, [url.clone(), to_url(response.URL()), page].into_iter().chain(flagged.into_iter().map(Some)).collect())
                 }
             };
             let flagged = source.as_ref().and_then(|s| downloads::flagged_source(checked, &*s.site_for));
@@ -1652,8 +2584,9 @@ define_class!(
                     this.keep(&download, url, &name, source, requested, &handler);
                     this.mark_asked(&download);
                 } else {
-                    if let Some(id) = id {
-                        this.decline(id);
+                    match id {
+                        Some(id) => this.decline(id),
+                        None => left_blank(source.as_ref()),
                     }
                     handler.call((std::ptr::null_mut(),));
                 }
@@ -1665,8 +2598,8 @@ define_class!(
         }
 
         /// A download the shell started follows only a redirect it could have been started at
-        /// itself, never one into the private network or to a site at Lockdown (S10, S18); a
-        /// page's follows as before.
+        /// itself, never one into the private network or to a site at Lockdown (S10, S18), and one
+        /// from WebKit's menu only what the menu may start; a page's follows as before.
         #[unsafe(method(download:willPerformHTTPRedirection:newRequest:decisionHandler:))]
         fn redirected(
             &self,
@@ -1681,11 +2614,29 @@ define_class!(
             let allowed = shells.is_none_or(|https_only| {
                 to_url(request.URL()).is_some_and(|u| site(&u).is_some_and(|site| crate::tarn_ext::download_hop_allowed(&u, https_only, site)))
             });
+            let menu = self.ivars().sources.borrow().get(&key).and_then(|s| Some((s.menu?, s.page.clone(), s.site_for.clone())));
+            let allowed = allowed
+                && menu.is_none_or(|(view, page, site_for)| {
+                    let Some(to) = to_url(request.URL()).filter(|u| nav_policy::menu_download_refusal(u, page.as_ref(), view, &site_for).is_none()) else {
+                        return false;
+                    };
+                    if site_for(&to).malware
+                        && let Some(source) = self.ivars().sources.borrow_mut().get_mut(&key)
+                    {
+                        source.flagged.push(to);
+                    }
+                    true
+                });
             handler.call((if allowed { WKDownloadRedirectPolicy::Allow } else { WKDownloadRedirectPolicy::Cancel },));
         }
 
         #[unsafe(method(downloadDidFinish:))]
         fn download_finished(&self, download: &WKDownload) {
+            let cancelled =
+                self.ivars().active.borrow().iter().find(|a| a.is(download)).map(|a| a.id).filter(|id| self.ivars().declined.borrow_mut().remove(id));
+            if let Some(id) = cancelled {
+                return self.remove_cancelled(id);
+            }
             let Some(active) = self.take(download) else { return };
             downloads::release(&active.path);
             let quarantined = quarantine(&active.path, active.url.as_ref());
@@ -1696,7 +2647,7 @@ define_class!(
 
         #[unsafe(method(download:didFailWithError:resumeData:))]
         fn download_failed(&self, download: &WKDownload, error: &NSError, _resume: Option<&NSData>) {
-            let undecided = self.ivars().sources.borrow_mut().remove(&download_key(download)).is_some();
+            let undecided = self.ivars().sources.borrow_mut().remove(&download_key(download));
             drop(self.ivars().requested.borrow_mut().remove(&download_key(download)));
             let pausing = self.ivars().active.borrow().iter().any(|a| a.is(download) && !a.transfer.running());
             if pausing {
@@ -1705,14 +2656,16 @@ define_class!(
             let Some(active) = self.take(download) else {
                 // Without a source or an entry it failed after Tarn gave it no destination, which
                 // a decline or `save` already answered.
-                if undecided {
+                if undecided.is_some() {
+                    left_blank(undecided.as_ref());
                     (self.ivars().sink)(Event::DownloadFailed { id: None, message: error.localizedDescription().to_string() });
                 }
                 return;
             };
             if self.ivars().declined.borrow_mut().remove(&active.id) {
-                self.discard(&active);
-                (self.ivars().sink)(Event::DownloadCancelled(active.id));
+                let id = active.id;
+                discard(active);
+                (self.ivars().sink)(Event::DownloadCancelled(id));
             } else {
                 downloads::release(&active.path);
                 let message = error.localizedDescription().to_string();
@@ -1735,6 +2688,9 @@ impl DownloadDelegate {
         handler: &DynBlock<dyn Fn(*mut NSURL)>,
     ) {
         let resumed = self.ivars().active.borrow().iter().find(|a| a.is(download)).map(|a| a.path.clone());
+        if resumed.is_none() && requested.is_none() {
+            left_blank(source.as_ref());
+        }
         match resumed {
             Some(path) => {
                 let ns_url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
@@ -1759,10 +2715,15 @@ impl DownloadDelegate {
         };
         let ns_url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
         let id = crate::downloads::next_id();
+        // SAFETY: reading the original request of a live download.
+        let method = unsafe { download.originalRequest() }.and_then(|r| r.HTTPMethod()).map(|m| m.to_string());
         let active = ActiveDownload {
             id,
+            retry: downloads::retry_url(method.as_deref().unwrap_or_default(), url.as_ref()),
             url,
             path,
+            part: None,
+            rest: None,
             started: SystemTime::now(),
             transfer: Transfer::Saving(download.retain()),
             done: 0,
@@ -1828,6 +2789,7 @@ impl DownloadDelegate {
             if !a.transfer.pause() {
                 return;
             }
+            a.note_part();
             a.transfer.handle().cloned()
         };
         let Some(download) = download else { return };
@@ -1848,12 +2810,14 @@ impl DownloadDelegate {
         if let Some(data) = data {
             let a = &mut active[index];
             a.transfer.paused(data);
+            a.note_part();
             quarantine(&a.path, a.url.as_ref());
+            a.rest = Part::at(&a.path);
             return;
         }
         let lost = active.remove(index);
         drop(active);
-        self.discard(&lost);
+        discard(lost);
         (self.ivars().sink)(Event::DownloadFailed { id: Some(id), message: "The server does not let this download pause, so it stopped.".into() });
     }
 
@@ -1885,7 +2849,19 @@ impl DownloadDelegate {
     }
 
     fn start_resume(&self, id: u64, store: &WKWebsiteDataStore) {
-        let Some(data) = self.ivars().active.borrow_mut().iter_mut().find(|a| a.id == id).and_then(|a| a.transfer.resume()) else { return };
+        // WebKit would write over whatever has the name by now.
+        let replaced = self.ivars().active.borrow_mut().extract_if(.., |a| a.id == id && matches!(a.transfer, Transfer::Paused(..)) && a.is_replaced()).next();
+        if let Some(a) = replaced {
+            downloads::release(&a.path);
+            (self.ivars().sink)(Event::DownloadFailed { id: Some(id), message: "The file changed while the download was paused, so it stopped.".into() });
+            return self.report_active();
+        }
+        let data = self.ivars().active.borrow_mut().iter_mut().find(|a| a.id == id).and_then(|a| {
+            let data = a.transfer.resume()?;
+            a.rest = None;
+            Some(data)
+        });
+        let Some(data) = data else { return };
         let mtm = self.mtm();
         // SAFETY: main-thread creation of a configuration and a view that only resumes the download.
         let view = unsafe {
@@ -1918,13 +2894,23 @@ impl DownloadDelegate {
         a.view = Some(view);
     }
 
-    /// The user's cancel: a saving download reports its failure, which removes it as declined.
+    /// The user's cancel. WebKit reports no failure for a cancel of the app's own, only that it is done.
     pub(crate) fn cancel(&self, id: u64) {
         let saving = self.ivars().active.borrow().iter().find(|a| a.id == id && a.transfer.running()).and_then(|a| a.transfer.handle().cloned());
         self.decline(id);
         if let Some(download) = saving {
-            // SAFETY: cancelling a live download; its failure report removes it.
-            unsafe { download.cancel(None) };
+            // WebKit answers later, maybe not before Tarn quits. The name stays reserved until then.
+            if let Some(a) = self.ivars().active.borrow().iter().find(|a| a.id == id) {
+                a.remove_part();
+            }
+            let this = self.retain();
+            let done = RcBlock::new(move |_: *mut NSData| {
+                if this.ivars().declined.borrow_mut().remove(&id) {
+                    this.remove_cancelled(id);
+                }
+            });
+            // SAFETY: cancelling a live download; WebKit copies the block.
+            unsafe { download.cancel(Some(&done)) };
         }
     }
 
@@ -1938,31 +2924,31 @@ impl DownloadDelegate {
     /// noted for its failure report, which the caller brings about; any other is removed now.
     fn decline(&self, id: u64) {
         let mut active = self.ivars().active.borrow_mut();
-        let Some(index) = active.iter().position(|a| a.id == id) else { return };
-        if active[index].transfer.running() {
+        if let Some(a) = active.iter_mut().find(|a| a.id == id && a.transfer.running()) {
+            a.note_part();
             self.ivars().declined.borrow_mut().insert(id);
-            return;
+        } else {
+            drop(active);
+            self.remove_cancelled(id);
         }
+    }
+
+    fn remove_cancelled(&self, id: u64) {
+        let mut active = self.ivars().active.borrow_mut();
+        let Some(index) = active.iter().position(|a| a.id == id) else { return };
         let gone = active.remove(index);
         drop(active);
-        self.discard(&gone);
+        discard(gone);
         (self.ivars().sink)(Event::DownloadCancelled(id));
         self.report_active();
     }
 
-    /// Removes the part a download that will not continue left behind.
-    fn discard(&self, active: &ActiveDownload) {
-        downloads::release(&active.path);
-        std::fs::remove_file(&active.path).ok();
-    }
-
-    /// For quit: quarantines the part of every download still saving and removes every other
+    /// For quit: quarantines the part of every download still saving and removes every other, a cancelled one too,
     /// with its part, as nothing can continue it afterwards.
     pub(crate) fn quit(&self) {
-        let stopped: Vec<ActiveDownload> = self.ivars().active.borrow_mut().extract_if(.., |a| !a.transfer.running()).collect();
-        for a in &stopped {
-            self.discard(a);
-        }
+        let stopped: Vec<ActiveDownload> =
+            self.ivars().active.borrow_mut().extract_if(.., |a| !a.transfer.running() || self.ivars().declined.borrow().contains(&a.id)).collect();
+        stopped.into_iter().for_each(discard);
         for a in self.ivars().active.borrow().iter() {
             quarantine(&a.path, a.url.as_ref());
         }
@@ -1982,6 +2968,9 @@ impl DownloadDelegate {
             .borrow_mut()
             .iter_mut()
             .filter_map(|a| {
+                if !self.ivars().declined.borrow().contains(&a.id) {
+                    a.note_part();
+                }
                 let Transfer::Saving(download) = &a.transfer else { return None };
                 let progress = download.progress();
                 let done = u64::try_from(progress.completedUnitCount()).unwrap_or(0);
@@ -2001,11 +2990,13 @@ impl DownloadDelegate {
     /// Reports the number saving or paused, which keeps the data store alive, and polls progress
     /// while any is saving.
     fn report_active(&self) {
+        let _this = self.retain();
         let (count, saving) = {
             let active = self.ivars().active.borrow();
             (active.len(), active.iter().any(|a| a.transfer.is_saving()))
         };
         (self.ivars().sink)(Event::DownloadsActive(count + self.chromium_active()));
+        drop(self.ivars().kept.replace(saving.then(|| self.retain())));
         let mut timer = self.ivars().timer.borrow_mut();
         if !saving {
             if let Some(timer) = timer.take() {
@@ -2058,11 +3049,18 @@ impl DownloadDelegate {
             #[cfg(feature = "chromium")]
             chromium_active: Cell::new(0),
             timer: RefCell::default(),
+            kept: RefCell::default(),
         };
         let this = Self::alloc(mtm).set_ivars(state);
         // SAFETY: NSObject's designated initialiser on a freshly allocated instance.
         unsafe { msg_send![super(this), init] }
     }
+}
+
+/// Removes the part a download that will not continue left behind.
+fn discard(active: ActiveDownload) {
+    downloads::release(&active.path);
+    active.remove_part();
 }
 
 /// Marks a downloaded file so Gatekeeper checks it before it is opened (S11).
@@ -2092,6 +3090,16 @@ fn shown_url(page_navigation_pending: bool, committed: &Option<Url>, live: Optio
     if page_navigation_pending { committed.clone() } else { live }
 }
 
+/// Whether another process than the page's is about to show the next one.
+fn has_next_process(web_view: &WKWebView) -> bool {
+    if !web_view.respondsToSelector(sel!(_provisionalWebProcessIdentifier)) {
+        return false;
+    }
+    // SAFETY: the getter (checked above) answers a `pid_t` for a live web view on the main thread.
+    let next: i32 = unsafe { msg_send![web_view, _provisionalWebProcessIdentifier] };
+    next != 0
+}
+
 fn page_state(web_view: &WKWebView) -> Option<(Url, String, bool, bool)> {
     // SAFETY: main-thread reads of a live web view's properties.
     unsafe {
@@ -2103,6 +3111,12 @@ fn page_state(web_view: &WKWebView) -> Option<(Url, String, bool, bool)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn webkit_hands_over_the_downloads_of_its_own_menu() {
+        use objc2::ClassType;
+        assert!(Delegate::class().instance_method(sel!(_webView:contextMenuDidCreateDownload:)).is_some());
+    }
 
     #[test]
     fn webkit_keeps_the_view_until_it_has_left_full_screen_but_the_page_leaves_when_exiting_starts() {

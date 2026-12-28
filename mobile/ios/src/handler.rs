@@ -15,7 +15,7 @@ use objc2::runtime::{AnyClass, AnyObject, Bool, NSObjectProtocol, ProtocolObject
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_core_foundation::{CFArray, CFData, CFError, CFRetained, CGRect};
 use objc2_foundation::{
-    NSArray, NSDictionary, NSError, NSHTTPURLResponse, NSInteger, NSObject, NSString, NSURL, NSURLAuthenticationChallenge, NSURLCredential,
+    NSArray, NSDictionary, NSError, NSHTTPURLResponse, NSInteger, NSObject, NSString, NSTimer, NSURL, NSURLAuthenticationChallenge, NSURLCredential,
     NSURLProtectionSpace,
 };
 use objc2_ui_kit::{
@@ -31,8 +31,10 @@ use serde_json::json;
 use shield::ShieldLevel;
 use url::Url;
 
-use crate::component::{DISPOSITION_REJECT, DISPOSITION_USE, Inner, MediaRequest, Pending, settle};
+use crate::component::{DISPOSITION_REJECT, DISPOSITION_USE, Frame, Inner, MediaRequest, Pending, settle};
 use crate::webkit::WebView;
+
+const SETTLED_SECONDS: f64 = 0.1;
 
 pub struct State {
     inner: Weak<Inner>,
@@ -61,6 +63,37 @@ const PASSWORD_METHODS: [&str; 3] = ["NSURLAuthenticationMethodHTTPBasic", "NSUR
 
 fn ns_url(url: Option<Retained<NSURL>>) -> Option<Url> {
     url.and_then(|u| u.absoluteString()).and_then(|s| Url::parse(&s.to_string()).ok())
+}
+
+/// Whether a frame inside the page started the navigation; its request for another app never opens (S6).
+pub(crate) fn from_frame(action: &WKNavigationAction) -> bool {
+    // SAFETY: main-thread reads of the live action and its source frame.
+    unsafe { action.sourceFrame().is_some_and(|f| !f.isMainFrame()) }
+}
+
+/// The address of the frame inside the page that started the navigation, if one did.
+fn frame_of(action: &WKNavigationAction) -> Option<Url> {
+    // SAFETY: a main-thread read of the live action's source frame.
+    from_frame(action).then(|| unsafe { action.sourceFrame() }.and_then(|f| frame_origin(&f)).unwrap_or_else(crate::rebuild::blank))
+}
+
+/// The page a main-frame navigation comes from: the one `shown`, or a frame in it that is less trusted.
+pub(crate) fn page_of(action: &WKNavigationAction, shown: Url) -> Url {
+    match frame_of(action) {
+        Some(frame) => crate::loads::asking(frame, shown),
+        None => shown,
+    }
+}
+
+/// Whether `action` sends a form again (`rebuild::resends`).
+pub(crate) fn resends(action: &WKNavigationAction) -> bool {
+    // SAFETY: main-thread reads of the live action and its request.
+    let (kind, method) = unsafe { (action.navigationType(), action.request().HTTPMethod()) };
+    crate::rebuild::resends(crate::rebuild::by_page(), kind == WKNavigationType::FormResubmitted, method.map(|m| m.to_string()).as_deref())
+}
+
+fn navigation_id(navigation: Option<&WKNavigation>) -> usize {
+    navigation.map_or(0, |n| n as *const WKNavigation as usize)
 }
 
 fn frame_origin(frame: &WKFrameInfo) -> Option<Url> {
@@ -108,11 +141,11 @@ define_class!(
             // SAFETY: main-thread read of the view's own UI delegate, a `Handler` or nil.
             let delegate: Option<Retained<AnyObject>> = unsafe { msg_send![self, UIDelegate] };
             let Some(inner) = delegate.and_then(|d| d.downcast::<Handler>().ok()).and_then(|h| h.inner()) else { return };
-            // SAFETY: main-thread read of the view's own address, an NSURL or nil.
-            let page = ns_url(unsafe { msg_send![self, URL] });
+            let page = inner.web().and_then(|web| inner.page_shown(&web));
             let ctx = engine::tarn_ext::MenuContext { page, selection: Some(String::new()), ..Default::default() };
             let mut items: Vec<Retained<UIMenuElement>> = editable.then(|| snippet_element(&inner, mtm)).into_iter().collect();
             if selected {
+                items.extend(search_element(&inner, mtm));
                 items.extend(assistant_elements(&inner, mtm));
                 items.extend(extension_elements(&inner, &ctx, mtm));
             }
@@ -138,6 +171,20 @@ fn snippet_element(inner: &Rc<Inner>, mtm: MainThreadMarker) -> Retained<UIMenuE
         UIAction::actionWithTitle_image_identifier_handler(&NSString::from_str(view_policy::INSERT_SNIPPET), None, None, RcBlock::as_ptr(&insert), mtm)
     };
     Retained::into_super(action)
+}
+
+/// Search with the chosen engine; not at Lockdown, where Tarn does not read the page.
+fn search_element(inner: &Rc<Inner>, mtm: MainThreadMarker) -> Option<Retained<UIMenuElement>> {
+    let title = inner.props.borrow().search_menu.clone().filter(|_| !inner.locked())?;
+    let inner = Rc::downgrade(inner);
+    let search = RcBlock::new(move |_: NonNull<UIAction>| {
+        if let Some(inner) = inner.upgrade() {
+            inner.search_selection();
+        }
+    });
+    // SAFETY: the handler is a valid block, which UIKit copies; no image or identifier.
+    let action = unsafe { UIAction::actionWithTitle_image_identifier_handler(&NSString::from_str(&title), None, None, RcBlock::as_ptr(&search), mtm) };
+    Some(Retained::into_super(action))
 }
 
 /// Ask Assistant about Selection and its commands, where the tab's page may be shared with it.
@@ -242,14 +289,16 @@ define_class!(
                     let policy = inner.decide(web, action, preferences, self.ivars().level);
                     // SAFETY: plain property reads on the live navigation action and its frame, on the main thread.
                     let main = unsafe { action.targetFrame().is_none_or(|f| f.isMainFrame()) };
-                    // SAFETY: a plain property read on the live navigation action, on the main thread.
-                    let resend = main && unsafe { action.navigationType() == WKNavigationType::FormResubmitted };
                     if policy != WKNavigationActionPolicy::Allow {
-                        inner.end_popup();
                         if main {
+                            inner.end_popup();
+                            // SAFETY: the request of a live navigation action, read on the main thread.
+                            let (tag, url) = unsafe { (action.request().timeoutInterval(), action.request().URL()) };
+                            let own = inner.loads.borrow_mut().stopped(tag, ns_url(url).as_ref());
+                            if own { inner.let_go() } else { inner.page_refused() }
                             inner.end_pull();
                         }
-                    } else if resend {
+                    } else if main && resends(action) {
                         // SAFETY: the request of a live navigation action, read on the main thread.
                         let url = ns_url(unsafe { action.request() }.URL());
                         let (handler, preferences, web, action, weak) = (handler.copy(), preferences.retain(), web.retain(), action.retain(), Rc::downgrade(&inner));
@@ -257,6 +306,7 @@ define_class!(
                             let alive = weak.upgrade();
                             if let Some(i) = alive.as_ref().filter(|_| !send.as_bool()) {
                                 i.end_pull();
+                                i.cancelled();
                             }
                             let inner = alive.filter(|_| send.as_bool());
                             if inner.as_ref().is_some_and(|i| i.defer_frame(&web, &action, &preferences, &handler)) {
@@ -268,7 +318,13 @@ define_class!(
                         inner.ask("resend form", url, json!({}), Pending::Confirm(reply), false);
                         return;
                     } else if inner.defer_frame(web, action, preferences, handler) {
+                        if main {
+                            inner.expect_start();
+                        }
                         return;
+                    }
+                    if main {
+                        inner.expect_start();
                     }
                     policy
                 }
@@ -280,50 +336,92 @@ define_class!(
         #[unsafe(method(webView:decidePolicyForNavigationResponse:decisionHandler:))]
         fn decide_response(&self, _web: &WebView, response: &WKNavigationResponse, handler: &ResponseHandler) {
             let browse = self.inner().is_none_or(|i| i.props.borrow().browse);
-            let policy = match is_download(response) {
-                true if browse => WKNavigationResponsePolicy::Cancel,
+            let download = is_download(response);
+            // SAFETY: a plain property read on the live response, on the main thread.
+            let refused = download && !unsafe { response.isForMainFrame() };
+            if let Some(inner) = self.inner().filter(|_| refused) {
+                inner.frame_download_refused();
+            }
+            let policy = match download {
+                true if browse || refused => WKNavigationResponsePolicy::Cancel,
                 true => WKNavigationResponsePolicy::Download,
                 false => WKNavigationResponsePolicy::Allow,
             };
+            // SAFETY: a plain property read on the live response, on the main thread.
+            let main = unsafe { response.isForMainFrame() };
+            if let Some(inner) = self.inner().filter(|_| main) {
+                inner.answered(policy == WKNavigationResponsePolicy::Allow && !is_empty(response), policy == WKNavigationResponsePolicy::Download);
+            }
             handler.call((policy,));
         }
 
         #[unsafe(method(webView:didStartProvisionalNavigation:))]
-        fn did_start_provisional(&self, _web: &WebView, _navigation: Option<&WKNavigation>) {
+        fn did_start_provisional(&self, web: &WebView, navigation: Option<&WKNavigation>) {
+            if let Some(inner) = self.inner() {
+                let url = web.current_url();
+                inner.loads.borrow_mut().started(navigation.map(|n| n.retain()), url.as_ref());
+                inner.main_load.set(Some(navigation_id(navigation)));
+            }
             self.emit("started", json!({}));
         }
 
         #[unsafe(method(webView:didCommitNavigation:))]
-        fn did_commit(&self, web: &WebView, _navigation: Option<&WKNavigation>) {
+        fn did_commit(&self, web: &WebView, navigation: Option<&WKNavigation>) {
+            if let Some(inner) = self.inner() {
+                inner.restarts(navigation.map(|n| n.retain()).as_ref(), false);
+            }
+            self.settle(navigation, true);
             if let Some(inner) = self.inner() {
                 inner.committed();
-                inner.emit("committed", web.page());
+                inner.emit("committed", inner.page(web));
             }
+            self.keep_clear();
         }
 
         #[unsafe(method(webView:didFinishNavigation:))]
         fn did_finish(&self, web: &WebView, _navigation: Option<&WKNavigation>) {
             if let Some(inner) = self.inner() {
+                inner.loads.borrow_mut().settled();
                 inner.page_finished();
             }
-            self.emit("finished", web.page());
+            self.emit("finished", self.inner().filter(|i| i.main_load.get().is_some()).map_or_else(|| web.page(), |i| i.page(web)));
+            self.keep_clear();
         }
 
         #[unsafe(method(webView:didFailProvisionalNavigation:withError:))]
-        fn did_fail_provisional(&self, _web: &WebView, _navigation: Option<&WKNavigation>, error: &NSError) {
+        fn did_fail_provisional(&self, web: &WebView, navigation: Option<&WKNavigation>, error: &NSError) {
+            let id = navigation.map(|n| n.retain());
+            let restarts = self.inner().is_some_and(|inner| inner.restarts(id.as_ref(), cancelled(error)));
+            let load = self.inner().and_then(|inner| inner.load_of(id.as_ref()));
+            self.settle(navigation, false);
             if let Some(inner) = self.inner() {
+                inner.not_committed(web);
                 inner.end_popup();
             }
-            self.failed(error);
+            if restarts {
+                return;
+            }
+            self.failed(web, error, load);
         }
 
         #[unsafe(method(webView:didFailNavigation:withError:))]
-        fn did_fail(&self, _web: &WebView, _navigation: Option<&WKNavigation>, error: &NSError) {
-            self.failed(error);
+        fn did_fail(&self, web: &WebView, _navigation: Option<&WKNavigation>, error: &NSError) {
+            if let Some(inner) = self.inner() {
+                inner.loads.borrow_mut().settled();
+            }
+            self.failed(web, error, None);
         }
 
         #[unsafe(method(webViewWebContentProcessDidTerminate:))]
         fn terminated(&self, _web: &WebView) {
+            if let Some(inner) = self.inner() {
+                inner.let_go();
+                if crate::rebuild::by_page() {
+                    inner.decline();
+                    inner.loads.borrow_mut().emptied();
+                    inner.emit("emptied", json!({}));
+                }
+            }
             self.emit("crashed", serde_json::Value::Null);
         }
 
@@ -353,12 +451,12 @@ define_class!(
 
         #[unsafe(method(webView:navigationAction:didBecomeDownload:))]
         fn action_download(&self, _web: &WebView, _action: &WKNavigationAction, download: &WKDownload) {
-            self.adopt(download);
+            self.adopt(download, None);
         }
 
         #[unsafe(method(webView:navigationResponse:didBecomeDownload:))]
         fn response_download(&self, _web: &WebView, _response: &WKNavigationResponse, download: &WKDownload) {
-            self.adopt(download);
+            self.adopt(download, self.inner().and_then(|inner| inner.downloads_load.take()));
         }
     }
 
@@ -381,7 +479,15 @@ define_class!(
             if let Some(inner) = self.inner() {
                 // SAFETY: WebKit passes a live navigation action on the main thread.
                 let (url, kind) = unsafe { (ns_url(action.request().URL()), action.navigationType()) };
-                inner.popup(web, url, kind == WKNavigationType::LinkActivated, false, true, false);
+                // SAFETY: as above; the frame comes back retained or nil.
+                let source: Option<Retained<WKFrameInfo>> = unsafe { msg_send![action, sourceFrame] };
+                // SAFETY: a plain property read on the retained frame, on the main thread.
+                let main = source.is_some_and(|f| unsafe { f.isMainFrame() });
+                if !main && url.as_ref().is_some_and(|u| engine::nav_policy::decide(u, engine::nav_policy::Source::Popup) == engine::nav_policy::Decision::Prompt) {
+                    return std::ptr::null_mut();
+                }
+                let asked = (if main { Frame::Main } else { Frame::Embedded }, frame_of(action));
+                inner.popup(web, url, kind == WKNavigationType::LinkActivated, false, Some(asked), false);
             }
             std::ptr::null_mut()
         }
@@ -401,7 +507,7 @@ define_class!(
                     let (inner, web) = (inner.clone(), web.clone());
                     let open = RcBlock::new(move |_: NonNull<UIAction>| {
                         if let Some(inner) = inner.upgrade() {
-                            inner.popup(&web, Some(url.clone()), true, beside, false, peek);
+                            inner.popup(&web, Some(url.clone()), true, beside, None, peek);
                         }
                     });
                     // SAFETY: the handler is a valid block, which UIKit copies; no image or identifier.
@@ -411,7 +517,7 @@ define_class!(
                 // SAFETY: UIKit passes WebKit's suggested entries, valid for the duration of the call.
                 items.extend(unsafe { suggested.as_ref() }.iter());
                 if let Some(inner) = inner.upgrade() {
-                    let ctx = engine::tarn_ext::MenuContext { page: web.current_url(), link: link.clone(), ..Default::default() };
+                    let ctx = engine::tarn_ext::MenuContext { page: inner.page_shown(&web), link: link.clone(), ..Default::default() };
                     let extensions = extension_elements(&inner, &ctx, mtm);
                     if !extensions.is_empty() {
                         let group = NSArray::from_retained_slice(&extensions);
@@ -467,6 +573,13 @@ define_class!(
             self.emit("pullReload", json!(null));
         }
 
+        #[unsafe(method(swiped:))]
+        fn swiped(&self, swipe: &UIGestureRecognizer) {
+            if let Some(inner) = self.inner().filter(|_| swipe.state() == UIGestureRecognizerState::Ended) {
+                inner.swiped.set(Some(Instant::now()));
+            }
+        }
+
         /// A pinch-in that began with a zoomable page at its minimum zoom; a page that turns zoom
         /// off, such as a map, keeps its own pinch (`browser_core::gesture::PINCH_EVENT`).
         #[unsafe(method(pinched:))]
@@ -493,6 +606,8 @@ define_class!(
             let Some(web) = object.and_then(|o| o.downcast_ref::<WebView>()) else { return };
             if path.is_some_and(|p| p.to_string() == "title") {
                 self.emit("title", json!({ "title": web.title().map(|t| t.to_string()).unwrap_or_default() }));
+            } else if path.is_some_and(|p| p.to_string() == "underPageBackgroundColor") {
+                self.keep_clear();
             } else {
                 self.emit("history", json!({ "canGoBack": web.can_go_back(), "canGoForward": web.can_go_forward() }));
             }
@@ -530,10 +645,7 @@ unsafe fn evaluate(trust: *const c_void) -> (Option<Problem>, Vec<Vec<u8>>) {
 
 fn is_download(response: &WKNavigationResponse) -> bool {
     // SAFETY: WebKit passes a live response on the main thread.
-    let (main, shows, response) = unsafe { (response.isForMainFrame(), response.canShowMIMEType(), response.response()) };
-    if !main {
-        return false;
-    }
+    let (shows, response) = unsafe { (response.canShowMIMEType(), response.response()) };
     let attachment = response
         .downcast_ref::<NSHTTPURLResponse>()
         .and_then(|r| r.valueForHTTPHeaderField(&NSString::from_str("Content-Disposition")))
@@ -541,7 +653,39 @@ fn is_download(response: &WKNavigationResponse) -> bool {
     attachment || !shows
 }
 
+/// WebKit keeps the page on screen after an answer without content.
+fn is_empty(response: &WKNavigationResponse) -> bool {
+    // SAFETY: WebKit passes a live response on the main thread.
+    let response = unsafe { response.response() };
+    response.downcast_ref::<NSHTTPURLResponse>().is_some_and(|http| matches!(http.statusCode(), 204 | 205))
+}
+
+fn cancelled(error: &NSError) -> bool {
+    let (domain, code) = (error.domain().to_string(), error.code());
+    CANCELLED.iter().any(|(d, c)| *d == domain && *c == code)
+}
+
 impl Handler {
+    /// WebKit settles whether a page asks for the whole screen a moment after it reports the page.
+    /// One timer at a time, so a page that keeps changing its colour cannot flood the shell.
+    fn keep_clear(&self) {
+        if self.inner().is_none_or(|inner| inner.settling.replace(true)) {
+            return;
+        }
+        let inner = self.ivars().inner.clone();
+        let block = RcBlock::new(move |_: NonNull<NSTimer>| {
+            let Some(inner) = inner.upgrade() else { return };
+            inner.settling.set(false);
+            if let Some(web) = inner.web() {
+                web.set_covered(inner.props.borrow().covered);
+                web.force_dark(inner.shows_dark(), &inner.forced_dark);
+                inner.emit("tone", json!({ "rgb": web.page_color() }));
+            }
+        });
+        // SAFETY: main thread; the run loop keeps the one-shot timer and its block until it fires.
+        unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(SETTLED_SECONDS, false, &block) };
+    }
+
     pub fn new(mtm: MainThreadMarker, inner: Weak<Inner>, level: ShieldLevel) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(State { inner, level, scrolled: Cell::new(None), pinch_armed: Cell::new(false) });
         // SAFETY: NSObject's designated initializer on a freshly allocated instance.
@@ -567,6 +711,15 @@ impl Handler {
         }
     }
 
+    /// `navigation` ended, with its page shown (`committed`) or without one.
+    fn settle(&self, navigation: Option<&WKNavigation>, committed: bool) {
+        let Some(inner) = self.inner() else { return };
+        if inner.main_load.get() == Some(navigation_id(navigation)) {
+            inner.main_load.set(None);
+        }
+        inner.loads.borrow_mut().ended(navigation.map(|n| n.retain()).as_ref(), committed);
+    }
+
     fn emit(&self, name: &str, data: serde_json::Value) {
         if let Some(inner) = self.inner() {
             inner.emit(name, data);
@@ -580,10 +733,11 @@ impl Handler {
         }
     }
 
-    fn failed(&self, error: &NSError) {
+    /// `load`: the number of the shell's load that ended, if it was one.
+    fn failed(&self, web: &WebView, error: &NSError, load: Option<u64>) {
         let (domain, code) = (error.domain().to_string(), error.code());
-        if CANCELLED.iter().any(|(d, c)| *d == domain && *c == code) {
-            return self.emit("stopped", json!({}));
+        if cancelled(error) {
+            return self.emit("stopped", json!({ "loading": web.is_loading(), "load": load }));
         }
         let info = error.userInfo();
         let url = info
@@ -646,7 +800,7 @@ impl Handler {
         }
     }
 
-    fn adopt(&self, download: &WKDownload) {
-        crate::transfers::adopt(download, self.ivars().inner.clone(), self.mtm());
+    fn adopt(&self, download: &WKDownload, load: Option<u64>) {
+        crate::transfers::adopt(download, self.ivars().inner.clone(), load, self.mtm());
     }
 }

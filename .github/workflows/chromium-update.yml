@@ -38,6 +38,8 @@ jobs:
       sha256_macosarm64: ${{ steps.find.outputs.sha256_macosarm64 }}
       sha256_macosx64: ${{ steps.find.outputs.sha256_macosx64 }}
       sha256_windows64: ${{ steps.find.outputs.sha256_windows64 }}
+      sha256_linux64: ${{ steps.find.outputs.sha256_linux64 }}
+      sha256_linuxarm64: ${{ steps.find.outputs.sha256_linuxarm64 }}
       replaces: ${{ steps.find.outputs.replaces }}
       stale: ${{ steps.find.outputs.stale }}
     steps:
@@ -66,8 +68,8 @@ jobs:
           # has a stable CEF build on every platform: cef-dll-sys builds only against its own CEF or an
           # older build of its branch.
           fetch -o index.json https://cef-builds.spotifycdn.com/index.json
-          builds="$(jq -r '[.macosarm64.versions[], .macosx64.versions[], .windows64.versions[]]
-            | map(select(.channel == "stable") | .cef_version) | group_by(.) | map(select(length == 3) | .[0]) | .[]' index.json | sort -V)"
+          builds="$(jq -r '[.macosarm64.versions[], .macosx64.versions[], .windows64.versions[], .linux64.versions[], .linuxarm64.versions[]]
+            | map(select(.channel == "stable") | .cef_version) | group_by(.) | map(select(length == 5) | .[0]) | .[]' index.json | sort -V)"
           fetch -o cef.crates https://index.crates.io/3/c/cef
           fetch -o cef-dll-sys.crates https://index.crates.io/ce/f-/cef-dll-sys
           released() { jq -r 'select(.yanked | not) | .vers' "$1" | sort; }
@@ -144,7 +146,7 @@ jobs:
             echo "cef_version=$cef"
             echo "chromium_version=$chromium"
             echo "release_date=$date"
-            for platform in macosarm64 macosx64 windows64; do
+            for platform in macosarm64 macosx64 windows64 linux64 linuxarm64; do
               name="cef_binary_${cef}_${platform}_minimal"
               fetch -o "$platform.tar.bz2" "https://cef-builds.spotifycdn.com/${name//+/%2B}.tar.bz2"
               echo "sha256_$platform=$(sha256sum "$platform.tar.bz2" | cut -d' ' -f1)"
@@ -169,11 +171,13 @@ jobs:
       SHA256_MACOSARM64: ${{ needs.watch.outputs.sha256_macosarm64 }}
       SHA256_MACOSX64: ${{ needs.watch.outputs.sha256_macosx64 }}
       SHA256_WINDOWS64: ${{ needs.watch.outputs.sha256_windows64 }}
+      SHA256_LINUX64: ${{ needs.watch.outputs.sha256_linux64 }}
+      SHA256_LINUXARM64: ${{ needs.watch.outputs.sha256_linuxarm64 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: "1.99.1"
       - id: commit
@@ -182,19 +186,19 @@ jobs:
           branch="chromium-update/$CEF_VERSION"
           printf '%s\n' "cef_version=$CEF_VERSION" "chromium_version=$CHROMIUM_VERSION" "release_date=$RELEASE_DATE" \
             "host=cef-builds.spotifycdn.com" "sha256_macosarm64=$SHA256_MACOSARM64" "sha256_macosx64=$SHA256_MACOSX64" \
-            "sha256_windows64=$SHA256_WINDOWS64" > packaging/cef.lock
+            "sha256_windows64=$SHA256_WINDOWS64" "sha256_linux64=$SHA256_LINUX64" "sha256_linuxarm64=$SHA256_LINUXARM64" > packaging/cef.lock
           old="$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' Cargo.toml)"
           new="${old%.*}.$(( ${old##*.} + 1 ))"
           sed -i "/^\[workspace.package\]/,/^\[/s/^version = \"$old\"$/version = \"$new\"/" Cargo.toml
           cargo update --workspace
-          for dir in linux mobile nsh-shared fuzz; do (cd "$dir" && cargo update --workspace); done
+          for dir in linux mobile nsh-shared fuzz desktop; do (cd "$dir" && cargo update --workspace); done
           pinned_crate="$(grep -A1 '^name = "cef"$' Cargo.lock | sed -n 's/^version = "\(.*\)"$/\1/p')"
           if [[ "$CEF_CRATE" != "$pinned_crate" ]]; then
             pins="$(grep -rlE '^cef = \{ version = "=' --include=Cargo.toml crates || true)"
             [[ -n "$pins" ]] || { echo "no cef = { version = \"=…\" } pin under crates/" >&2; exit 1; }
             old_pin="${pinned_crate%%+*}"
             xargs sed -i "s/^cef = { version = \"=${old_pin//./\\.}\"/cef = { version = \"=${CEF_CRATE%%+*}\"/" <<<"$pins"
-            for dir in . linux mobile nsh-shared fuzz; do
+            for dir in . linux mobile nsh-shared fuzz desktop; do
               (cd "$dir" && cargo update -p cef --precise "$CEF_CRATE" && grep -A1 '^name = "cef-dll-sys"$' Cargo.lock | grep -qxF "version = \"$CEF_CRATE\"")
             done
             linux/packaging/flatpak/update-cargo-sources.sh
@@ -204,7 +208,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git switch -c "$branch"
           mkdir "$RUNNER_TEMP/update"
-          git commit -s -m "build: Chromium $CHROMIUM_VERSION (CEF $CEF_VERSION)" -- packaging/cef.lock Cargo.toml Cargo.lock linux/Cargo.lock mobile/Cargo.lock nsh-shared/Cargo.lock fuzz/Cargo.lock \
+          git commit -s -m "build: Chromium $CHROMIUM_VERSION (CEF $CEF_VERSION)" -- packaging/cef.lock Cargo.toml Cargo.lock linux/Cargo.lock mobile/Cargo.lock nsh-shared/Cargo.lock fuzz/Cargo.lock desktop/Cargo.lock \
             crates/*/Cargo.toml packaging/third-party-licenses*.txt linux/packaging/flatpak/cargo-sources.json
           git bundle create "$RUNNER_TEMP/update/update.bundle" "HEAD~1..$branch"
           {
@@ -248,7 +252,7 @@ jobs:
           [[ "$(git rev-parse "refs/heads/$BRANCH")" == "$COMMIT" && "$(git rev-list --count "$GITHUB_SHA..$COMMIT")" == 1 && "$(git rev-parse "$COMMIT^")" == "$GITHUB_SHA" ]] \
             || { echo "the bundle does not hold $COMMIT on $GITHUB_SHA as $BRANCH" >&2; exit 1; }
           extra="$(git diff --no-renames --name-only "$GITHUB_SHA" "$COMMIT" \
-            | grep -vxE 'packaging/cef\.lock|Cargo\.toml|Cargo\.lock|(linux|mobile|nsh-shared|fuzz)/Cargo\.lock|crates/[^/]+/Cargo\.toml|packaging/third-party-licenses(-[a-z]+)?\.txt|linux/packaging/flatpak/cargo-sources\.json' || true)"
+            | grep -vxE 'packaging/cef\.lock|Cargo\.toml|Cargo\.lock|(linux|mobile|nsh-shared|fuzz|desktop)/Cargo\.lock|crates/[^/]+/Cargo\.toml|packaging/third-party-licenses(-[a-z]+)?\.txt|linux/packaging/flatpak/cargo-sources\.json' || true)"
           [[ -z "$extra" ]] || { echo "the update commit also changes $extra" >&2; exit 1; }
       - id: token
         uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
@@ -336,7 +340,7 @@ jobs:
           parent="$(gh api "$api/commits/$COMMIT" --jq '.parents[0].sha')"
           gh api "$api/compare/$parent...$COMMIT" > compare.json
           extra="$(jq -r '.files[].filename' compare.json \
-            | grep -vxE 'packaging/cef\.lock|Cargo\.toml|Cargo\.lock|(linux|mobile|nsh-shared|fuzz)/Cargo\.lock|crates/[^/]+/Cargo\.toml|packaging/third-party-licenses(-[a-z]+)?\.txt|linux/packaging/flatpak/cargo-sources\.json' || true)"
+            | grep -vxE 'packaging/cef\.lock|Cargo\.toml|Cargo\.lock|(linux|mobile|nsh-shared|fuzz|desktop)/Cargo\.lock|crates/[^/]+/Cargo\.toml|packaging/third-party-licenses(-[a-z]+)?\.txt|linux/packaging/flatpak/cargo-sources\.json' || true)"
           [[ -z "$extra" ]] || { echo "the merge also changes $extra; release it by hand" >&2; exit 1; }
           # A cef crate other than the latest release's is never released from here, so a crate move
           # is not shipped by a later lock update either; report opens an issue for its release.

@@ -6,12 +6,18 @@
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 lock="${CEF_LOCK:-$root/packaging/cef.lock}"
-case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) host_arch=windows64 ;; *) host_arch="$(uname -m)" ;; esac
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*) host_arch=windows64 ;;
+  Linux) host_arch="linux-$(uname -m)" ;;
+  *) host_arch="$(uname -m)" ;;
+esac
 arch="${1:-$host_arch}"
 case "$arch" in
   arm64|aarch64|macosarm64) platform=macosarm64 ;;
   x86_64|macosx64) platform=macosx64 ;;
   windows64) platform=windows64 ;;
+  linux-x86_64|linux64) platform=linux64 ;;
+  linux-aarch64|linuxarm64) platform=linuxarm64 ;;
   *) echo "unknown architecture: $arch" >&2; exit 1 ;;
 esac
 field() {

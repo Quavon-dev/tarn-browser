@@ -324,7 +324,7 @@ impl Browser {
 
     pub fn close_reader(&mut self) {
         if self.reader.take().is_some() {
-            crate::speech::stop();
+            crate::ui::VOICE.stop();
         }
     }
 
@@ -416,6 +416,11 @@ impl Browser {
         if state_is_flagged && known {
             self.show_warning(engine::downloads::flagged_notice(&text("name"), &text("host")));
         }
+        if state == "started"
+            && let (Some(entry), Some(profile)) = (data["replaces"].as_i64(), owner)
+        {
+            self.core.store(private).delete_download(profile, entry).ok();
+        }
         let previous = self.downloads.iter().position(|d| !id.is_empty() && d.id == id);
         let old = previous.map(|ix| self.downloads.remove(ix));
         let item = DownloadItem {
@@ -427,7 +432,10 @@ impl Browser {
             done: old.as_ref().map_or(0, |o| o.done),
             total: old.as_ref().and_then(|o| o.total),
         };
-        if known && item.state == "finished" {
+        if known && item.state == "started" && old.is_none() {
+            let (tone, text) = browser_core::toast::started(&item.name);
+            self.show_toast_as(tone, text, None);
+        } else if known && item.state == "finished" {
             match browser_core::toast::finished(&item.name, true, "") {
                 (browser_core::toast::Tone::Warning, warning) => self.show_warning(warning),
                 (tone, text) => self.show_toast_as(tone, text, (!item.path.is_empty()).then(|| super::ToastAction::Reveal(item.path.clone()))),
@@ -446,8 +454,21 @@ impl Browser {
                 _ => None,
             };
         }
-        self.downloads.push(item);
+        if !item.id.is_empty() {
+            self.downloads.push(item);
+        }
         known
+    }
+
+    /// Downloads a failed entry's file again through the download checks of the tab in front; the
+    /// entry goes once the new download saves.
+    pub fn retry_download(&mut self, d: &store::Download) {
+        let Some(url) = browser_core::library::retry(d) else { return };
+        let tab = self.model.active.filter(|k| !self.agent_controls(*k) && self.model.lifecycle.live().any(|l| l == *k));
+        match tab {
+            Some(key) => self.outbox.push((key, "download", json!({ "replaces": d.id, "url": url.as_str() }))),
+            None => self.show_warning("Open a page in this profile to try the download again.".to_owned()),
+        }
     }
 
     pub fn cancel_download(&mut self, id: &str) {

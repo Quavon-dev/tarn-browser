@@ -1,0 +1,385 @@
+{
+  "at": 1,
+  "back": {
+    "call": {
+      "act": "back",
+      "do": "setup"
+    },
+    "label": "Back"
+  },
+  "card": null,
+  "colour": {
+    "change": {
+      "call": {
+        "act": "removeColour",
+        "do": "setup"
+      },
+      "label": "Remove"
+    },
+    "colors": [
+      {
+        "call": {
+          "act": "colour",
+          "do": "setup",
+          "ix": 0
+        },
+        "chosen": false,
+        "color": "#67dfdfff",
+        "label": "Colour 1"
+      },
+      {
+        "call": {
+          "act": "colour",
+          "do": "setup",
+          "ix": 1
+        },
+        "chosen": true,
+        "color": "#678fdfff",
+        "label": "Colour 2"
+      }
+    ],
+    "directions": {
+      "label": "Direction",
+      "options": [
+        {
+          "call": {
+            "act": "angle",
+            "do": "setup",
+            "ix": 0
+          },
+          "chosen": false,
+          "label": "↑",
+          "spoken": "Up"
+        },
+        {
+          "call": {
+            "act": "angle",
+            "do": "setup",
+            "ix": 1
+          },
+          "chosen": false,
+          "label": "↗",
+          "spoken": "Up and right"
+        },
+        {
+          "call": {
+            "act": "angle",
+            "do": "setup",
+            "ix": 2
+          },
+          "chosen": false,
+          "label": "→",
+          "spoken": "Right"
+        },
+        {
+          "call": {
+            "act": "angle",
+            "do": "setup",
+            "ix": 3
+          },
+          "chosen": true,
+          "label": "↘",
+          "spoken": "Down and right"
+        },
+        {
+          "call": {
+            "act": "angle",
+            "do": "setup",
+            "ix": 4
+          },
+          "chosen": false,
+          "label": "↓",
+          "spoken": "Down"
+        },
+        {
+          "call": {
+            "act": "angle",
+            "do": "setup",
+            "ix": 5
+          },
+          "chosen": false,
+          "label": "↙",
+          "spoken": "Down and left"
+        },
+        {
+          "call": {
+            "act": "angle",
+            "do": "setup",
+            "ix": 6
+          },
+          "chosen": false,
+          "label": "←",
+          "spoken": "Left"
+        },
+        {
+          "call": {
+            "act": "angle",
+            "do": "setup",
+            "ix": 7
+          },
+          "chosen": false,
+          "label": "↖",
+          "spoken": "Up and left"
+        }
+      ]
+    },
+    "schemes": {
+      "label": "Appearance",
+      "options": [
+        {
+          "call": {
+            "act": "light",
+            "do": "setup",
+            "on": false
+          },
+          "chosen": true,
+          "label": "Dark"
+        },
+        {
+          "call": {
+            "act": "light",
+            "do": "setup",
+            "on": true
+          },
+          "chosen": false,
+          "label": "Light"
+        }
+      ]
+    },
+    "sliders": [
+      {
+        "call": {
+          "act": "bar",
+          "bar": "hue",
+          "do": "setup"
+        },
+        "colors": [
+          "#df6767ff",
+          "#dfa367ff",
+          "#dfdf67ff",
+          "#a3df67ff",
+          "#67df67ff",
+          "#67dfa3ff",
+          "#67dfdfff",
+          "#67a3dfff",
+          "#6767dfff",
+          "#a367dfff",
+          "#df67dfff",
+          "#df67a3ff",
+          "#df6767ff"
+        ],
+        "label": "Colour",
+        "step": 0.05000000074505806,
+        "value": 0.6111111044883728
+      },
+      {
+        "call": {
+          "act": "bar",
+          "bar": "shade",
+          "do": "setup"
+        },
+        "colors": [
+          "#0d1e3fff",
+          "#1d4189ff",
+          "#2d64d2ff",
+          "#769ae2ff",
+          "#c0d0f2ff"
+        ],
+        "label": "Shade",
+        "step": 0.05000000074505806,
+        "value": 0.698879599571228
+      },
+      {
+        "call": {
+          "act": "bar",
+          "bar": "intensity",
+          "do": "setup"
+        },
+        "colors": [
+          "#3a3a3cff",
+          "#67dfdfff"
+        ],
+        "label": "Intensity · 60 %",
+        "step": 0.05000000074505806,
+        "value": 0.6000000238418579
+      }
+    ],
+    "swatches": [
+      {
+        "call": {
+          "act": "swatch",
+          "do": "setup",
+          "ix": 0
+        },
+        "chosen": false,
+        "color": "#1f75b0ff",
+        "label": "Tarn"
+      },
+      {
+        "call": {
+          "act": "swatch",
+          "do": "setup",
+          "ix": 1
+        },
+        "chosen": false,
+        "color": "#0a7affff",
+        "label": "Blue"
+      },
+      {
+        "call": {
+          "act": "swatch",
+          "do": "setup",
+          "ix": 2
+        },
+        "chosen": false,
+        "color": "#a550a7ff",
+        "label": "Purple"
+      },
+      {
+        "call": {
+          "act": "swatch",
+          "do": "setup",
+          "ix": 3
+        },
+        "chosen": false,
+        "color": "#f74f9eff",
+        "label": "Pink"
+      },
+      {
+        "call": {
+          "act": "swatch",
+          "do": "setup",
+          "ix": 4
+        },
+        "chosen": false,
+        "color": "#ff5257ff",
+        "label": "Red"
+      },
+      {
+        "call": {
+          "act": "swatch",
+          "do": "setup",
+          "ix": 5
+        },
+        "chosen": false,
+        "color": "#f7821bff",
+        "label": "Orange"
+      },
+      {
+        "call": {
+          "act": "swatch",
+          "do": "setup",
+          "ix": 6
+        },
+        "chosen": false,
+        "color": "#d9a400ff",
+        "label": "Yellow"
+      },
+      {
+        "call": {
+          "act": "swatch",
+          "do": "setup",
+          "ix": 7
+        },
+        "chosen": false,
+        "color": "#62ba46ff",
+        "label": "Green"
+      },
+      {
+        "call": {
+          "act": "swatch",
+          "do": "setup",
+          "ix": 8
+        },
+        "chosen": false,
+        "color": "#8c8c8cff",
+        "label": "Graphite"
+      }
+    ],
+    "title": "Colour 2 of 2"
+  },
+  "count": 7,
+  "groups": [],
+  "id": "colour",
+  "next": {
+    "label": "Up next",
+    "note": "Change it any time in Settings › Themes.",
+    "title": "Glass or Solid?"
+  },
+  "note": "It tints Tarn around the page.",
+  "preview": "Your Colours",
+  "primary": {
+    "call": {
+      "act": "next",
+      "do": "setup"
+    },
+    "label": "Continue"
+  },
+  "progress": "Step 2 of 7",
+  "skip": {
+    "call": {
+      "act": "skip",
+      "do": "setup"
+    },
+    "label": "Skip"
+  },
+  "stage": {
+    "active": 1,
+    "host": "docs.google.com",
+    "kind": "window",
+    "margin": 8,
+    "pins": [
+      {
+        "brand": "gmail",
+        "color": "#ea4335ff",
+        "icon": "letter:M:#8e8e93ff:#f4f9fdff",
+        "letter": "G"
+      },
+      {
+        "brand": "googlecalendar",
+        "color": "#4285f4ff",
+        "icon": "letter:C:#5e5ce6ff:#f4f9fdff",
+        "letter": "C"
+      },
+      {
+        "brand": "github",
+        "color": "#6e5494ff",
+        "icon": "letter:G:#40c8e0ff:#0f1b28ff",
+        "letter": "G"
+      }
+    ],
+    "radius": 16.0,
+    "tabs": [
+      {
+        "label": "Inbox",
+        "logo": {
+          "brand": "gmail",
+          "color": "#ea4335ff",
+          "icon": "letter:M:#8e8e93ff:#f4f9fdff",
+          "letter": "G"
+        }
+      },
+      {
+        "label": "Weekend trip",
+        "logo": {
+          "brand": "googledocs",
+          "color": "#3b78e7ff",
+          "icon": "letter:D:#bf5af2ff:#f4f9fdff",
+          "letter": "D"
+        }
+      },
+      {
+        "label": "Q4 roadmap",
+        "logo": {
+          "brand": "linear",
+          "color": "#5e6ad2ff",
+          "icon": "letter:L:#e6b800ff:#0f1b28ff",
+          "letter": "L"
+        }
+      }
+    ],
+    "top": false
+  },
+  "thickness": null,
+  "title": "Pick a colour"
+}

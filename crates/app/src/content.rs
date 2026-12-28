@@ -8,11 +8,11 @@ use std::sync::{Arc, LazyLock};
 use std::time::Instant;
 
 use gpui::{
-    AnyElement, AssetSource, Bounds, Context, Focusable, FontWeight, InteractiveElement, IntoElement, ParentElement, PathBuilder, Pixels, RenderImage, Rgba,
-    SharedString, Stateful, StatefulInteractiveElement, Styled, Window, canvas, div, img, point, prelude::FluentBuilder, px, relative,
+    AnyElement, AssetSource, Bounds, Context, Focusable, InteractiveElement, IntoElement, ParentElement, PathBuilder, Pixels, RenderImage, Rgba, SharedString,
+    Stateful, StatefulInteractiveElement, Styled, Window, canvas, div, img, point, prelude::FluentBuilder, px, relative,
 };
 use ui::controls::{Depth, Type};
-use ui::controls::{button, field, icon_button, list_row, secure_button, secure_ghost_button, surface, tab_stop, tooltip};
+use ui::controls::{button, field, icon_button, list_row, secure_button, surface, tab_stop, tooltip};
 use ui::glass::GlassExt;
 use ui::icon::{ICON_MEDIUM, ICON_SMALL, Icon, MARK, MARK_ORIGINAL, icon};
 use ui::motion::{EXIT, FADE, SLIDE, pop_in, pop_out, progress};
@@ -33,6 +33,7 @@ pub use backdrop::StartBackdrop;
 use crate::browser::{Browser, CommandMode, Suggestion, Target};
 use crate::prefs::Pref;
 use crate::profiles::profile_dot;
+use crate::question;
 use crate::sidebar::site_icon;
 
 fn floating() -> gpui::Div {
@@ -47,6 +48,7 @@ type Ghost = (&'static str, SharedString, Rgba);
 pub struct Floating {
     shown: Vec<Ghost>,
     leaving: Vec<(usize, Ghost, Instant)>,
+    asked: Option<&'static str>,
 }
 
 impl Floating {
@@ -65,15 +67,27 @@ impl Browser {
         browser_core::layout::slide_at(self.sidebar_from, if self.sidebar_open { 1. } else { 0. }, t)
     }
 
+    /// Whether the page fills the window under the sidebar's and the toolbar's glass.
+    pub(crate) fn page_beneath(&self) -> bool {
+        Theme::liquid().is_some()
+            && self.responsive_preset().is_none()
+            && self.page_drop.filter(|_| self.tab_drag.is_some()).is_none()
+            && (self.page_share().is_none() || self.panes_float())
+            && self.active_view().is_some_and(|v| v.goes_beneath())
+    }
+
     /// While the sidebar slides: how far it is shown and its whole share of the page's width.
     pub(crate) fn sidebar_slide(&self) -> Option<(f32, f32)> {
         self.sidebar_toggled.filter(|at| at.elapsed() < SLIDE && !self.pref(Pref::ReduceMotion))?;
-        Some((self.sidebar_shown(), self.sidebar_width + crate::sidebar::SIDEBAR_MARGIN - gutter_shift()))
+        Some((self.sidebar_shown(), self.sidebar_width + crate::sidebar::inset() - gutter_shift()))
     }
 
     pub fn dismiss_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.in_space_popover(window, cx, |b, window, cx| b.dismiss_overlay(window, cx)) {
             return;
+        }
+        if self.float.is_some() {
+            return self.close_float(window, cx);
         }
         if self.profile_editor.as_ref().is_some_and(|e| e.floating) {
             return self.close_space_card(Some(window), cx);
@@ -169,13 +183,17 @@ pub fn render(b: &mut Browser, window: &mut Window, cx: &mut Context<Browser>) -
     let error = page.error;
     let mut items: Vec<(Ghost, gpui::Div)> = Vec::new();
     let mut push = |id: &'static str, text: String, color: Rgba, card: gpui::Div| items.push(((id, text.into(), color), card));
-    warning_banners(b, cx, &mut push);
+    warning_banners(b, &mut push);
     crate::agent::banner(b, window, cx, &mut push);
     page_banners(b, page.notice, page.offer.as_ref(), error, cx, &mut push);
 
-    if !b.overlay_open() {
-        if let Some((title, card)) = prompt_card(b, window, cx) {
-            push("prompt-card", title, Theme::text(), card);
+    let asked = question::asked(b).filter(|_| !b.covered());
+    if std::mem::replace(&mut b.floating.asked, asked) != asked {
+        b.layout_changed();
+    }
+    if !b.covered() {
+        if let Some((title, card)) = question_above(b, window, cx) {
+            push("prompt-card", title.to_string(), Theme::text(), card);
         }
         if b.find_open && b.active_dev_page().is_none() {
             push("find-bar", String::new(), Theme::text(), find_bar(b, window, cx));
@@ -187,29 +205,13 @@ pub fn render(b: &mut Browser, window: &mut Window, cx: &mut Context<Browser>) -
     panel.child(body).into_any_element()
 }
 
-fn warning_banners(b: &Browser, cx: &mut Context<Browser>, push: &mut impl FnMut(&'static str, String, Rgba, gpui::Div)) {
+fn warning_banners(b: &Browser, push: &mut impl FnMut(&'static str, String, Rgba, gpui::Div)) {
     let rules_warning = engine::builtin_rules_failed()
         .then(|| "Tarn's built-in protections failed to load: local-network blocking and HTTPS upgrades are off until Tarn restarts.".to_owned());
     for (id, warning) in [("banner-storage", &b.core.storage_warning), ("banner-window", &b.warning), ("banner-rules", &rules_warning)] {
         if let Some(warning) = warning {
             push(id, warning.clone(), Theme::warning(), banner(warning.clone()).text_color(Theme::warning()));
         }
-    }
-    if let Some(pending) = b.pending_external.as_ref().filter(|p| p.tab.is_none_or(|t| b.model.active == Some(t))) {
-        let url = ui::text::bounded_url(pending.url.as_str());
-        let text = match (&pending.tab, &pending.origin) {
-            (None, _) => format!("Open “{url}” in another app?"),
-            (Some(_), Some(origin)) => format!("{} wants to open “{url}” in another app", ui::text::bounded_origin(origin)),
-            (Some(_), None) => format!("A page wants to open “{url}” in another app"),
-        };
-        push(
-            "banner-external",
-            text.clone(),
-            Secure::text(),
-            banner(text)
-                .child(secure_button("ext-open", "Open", true).on_click(cx.listener(|b, _, _, cx| b.resolve_external(true, cx))))
-                .child(secure_button("ext-cancel", "Cancel", false).on_click(cx.listener(|b, _, _, cx| b.resolve_external(false, cx)))),
-        );
     }
 }
 
@@ -265,10 +267,7 @@ fn page_banners(
             Theme::danger(),
             banner(text)
                 .text_color(Theme::danger())
-                .child(secure_button("err-retry", "Retry", true).on_click(cx.listener(|b, _, _, cx| {
-                    b.dismiss_error(cx);
-                    b.reload(cx);
-                })))
+                .child(secure_button("err-retry", "Retry", true).on_click(cx.listener(|b, _, w, cx| b.retry_failed(w, cx))))
                 .child(secure_button("err-dismiss", "Dismiss", false).on_click(cx.listener(|b, _, _, cx| b.dismiss_error(cx)))),
         );
     }
@@ -376,7 +375,7 @@ fn page_body(b: &mut Browser, window: &mut Window, blocked: Option<&crate::block
         if let Some(view) = b.active_view() {
             view.set_frame(0., 0., 0., 0.);
         }
-        crate::blocking::render_blocked(blocked, cx)
+        crate::blocking::render_blocked(b, blocked, cx)
     } else if let Some(cert) = b.model.active.and_then(|key| crate::blocking::render_cert_page(b, key, cx)) {
         if let Some(view) = b.active_view() {
             view.set_frame(0., 0., 0., 0.);
@@ -405,21 +404,38 @@ fn page_view(b: &Browser, reduce: bool, cx: &mut Context<Browser>) -> AnyElement
     let held = b.sidebar_held.clone();
     let alpha = b.page_fade.as_ref().map_or(1., |(_, at)| progress(*at, FADE));
     let link_rect = b.link_status.page.clone();
+    let beneath = b.page_beneath();
+    let open = !b.inline_editing() && b.float.is_none();
     let page = canvas(
         move |bounds, window, _| {
-            let Some(view) = view else { return };
+            let view = view?;
             view.set_alpha(alpha.into());
+            view.set_corner_radius(if beneath { 0. } else { crate::browser::page_corner() });
             let (x, y) = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
             let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
             // The drop zone is drawn by GPUI, below the page's native view, so the page steps into the half the drop leaves it.
             if let Some(before) = dropping {
                 view.set_frame((x + if before { w / 2. } else { 0. }).into(), y.into(), (w / 2.).into(), h.into());
-                return;
+                return None;
             }
             let fit = preset.map(|preset| devkit::responsive::fit(&preset, w, h));
             let page = fit.as_ref().map_or((x, y, w, h), |fit| (x + fit.x, y + fit.y, fit.width, fit.height));
             let width = held_width(&held, &view, page.2, slide);
-            view.set_frame(page.0.into(), page.1.into(), width.into(), page.3.into());
+            let shown = if beneath {
+                // The gap the solid page keeps from the window's edges closes; panels beside the page keep their room.
+                let (whole, edge) = (window.viewport_size(), Theme::frame().max(crate::sidebar::SIDEBAR_MARGIN) + 1.);
+                let start = |at: f32| if at <= edge { 0. } else { at };
+                let end = |at: f32, whole: f32| if at + edge >= whole { whole } else { at };
+                let (left, top) = (start(page.0), start(page.1));
+                let right = end(page.0 + page.2, whole.width.into()) + width - page.2;
+                let bottom = end(page.1 + page.3, whole.height.into());
+                let height = f32::from(whole.height);
+                view.set_frame_beneath((left.into(), (right - left).into()), height.into(), top.into(), (height - bottom).into());
+                Some(Bounds::new(point(px(left), px(top)), gpui::size(px(right - left), px(bottom - top))))
+            } else {
+                view.set_frame(page.0.into(), page.1.into(), width.into(), page.3.into());
+                None
+            };
             if let Some(fit) = fit {
                 // WebKit's page zoom stops at 0.3; below that the CSS viewport is narrower than the preset.
                 let scale = f64::from(fit.scale).max(engine::MIN_ZOOM);
@@ -431,11 +447,16 @@ fn page_view(b: &Browser, reduce: bool, cx: &mut Context<Browser>) -> AnyElement
             if link_rect.replace(page) != page {
                 window.on_next_frame(|window, _| window.refresh());
             }
+            shown.filter(|_| open)
         },
-        |_, _, _, _| {},
+        move |_, shown, window, _| {
+            if let Some(shown) = shown {
+                window.show_page_layer(shown);
+            }
+        },
     )
     .size_full();
-    let card = page_frame()
+    let card = if beneath { div().flex_1().min_h_0() } else { page_frame() }
         .relative()
         .child(page)
         .children(dropping.map(|before| drop_zone(before, reduce)))
@@ -487,14 +508,13 @@ fn page_frame() -> gpui::Div {
     div().flex_1().min_h_0().rounded(px(Theme::radius_page())).bg(Theme::page()).border_1().border_color(Theme::hairline()).shadow(Elevation::Page.shadow())
 }
 
-const MAX_PROMPT_MESSAGE: usize = 600;
-
 pub(crate) fn kind_name(kind: &PromptKind) -> &'static str {
     match kind {
         PromptKind::Alert | PromptKind::Confirm | PromptKind::Text { .. } => "confirm",
         PromptKind::Camera => "camera",
         PromptKind::Microphone => "microphone",
         PromptKind::CameraAndMicrophone => "camera+microphone",
+        PromptKind::Location => "location",
         PromptKind::Credentials { .. } => "credentials",
         PromptKind::ClientCertificate { .. } => "certificate",
         PromptKind::ExtensionAccess { .. } => "extension",
@@ -503,138 +523,134 @@ pub(crate) fn kind_name(kind: &PromptKind) -> &'static str {
     }
 }
 
-fn prompt_card(b: &Browser, window: &Window, cx: &mut Context<Browser>) -> Option<(String, gpui::Div)> {
-    let prompt = b.active_prompt()?;
-    let origin = match &prompt.top_origin {
-        Some(top) => format!("{} (embedded in {})", ui::text::bounded_origin(&prompt.origin), ui::text::bounded_origin(top)),
-        None => ui::text::bounded_origin(&prompt.origin),
-    };
-    let mut message: String = prompt.message.chars().filter(|c| *c == '\n' || (!c.is_control() && !ui::text::is_bidi(*c))).take(MAX_PROMPT_MESSAGE).collect();
-    if prompt.message.chars().count() > MAX_PROMPT_MESSAGE {
-        message.push('…');
-    }
-    let (lead, ask) = match &prompt.kind {
-        PromptKind::Alert | PromptKind::Confirm | PromptKind::Text { .. } => (origin, "says".to_owned()),
-        PromptKind::Camera => (origin, "wants to use your camera".into()),
-        PromptKind::Microphone => (origin, "wants to use your microphone".into()),
-        PromptKind::CameraAndMicrophone => (origin, "wants to use your camera and microphone".into()),
-        PromptKind::Credentials { realm } => {
-            (origin, format!("asks you to sign in{}", if realm.is_empty() { String::new() } else { format!(" ({})", ui::text::bounded_title(realm)) }))
-        }
-        PromptKind::ClientCertificate { .. } => (origin, "asks for a certificate to identify you".into()),
-        PromptKind::ExtensionAccess { extension, key } => (
-            format!("The extension \u{201C}{}\u{201D}", crate::extensions::shown(extension)),
-            format!("({}) wants to read and change {origin}", b.extension_badge(key)),
-        ),
-        PromptKind::MaliciousDownload { file } => (format!("Keep \u{201C}{}\u{201D}", ui::text::bounded_title(file)), format!("from {origin}?")),
-        PromptKind::ResendForm => (origin, browser_core::prompts::RESEND_ASK.to_owned()),
-    };
-    let title = format!("{lead} {ask}");
+/// What the page in front asks: the question's name and the rows of its card.
+pub(crate) fn question(b: &Browser, window: &Window, cx: &mut Context<Browser>) -> Option<(SharedString, Vec<AnyElement>)> {
+    let Some(prompt) = b.active_prompt() else { return external_question(b, cx) };
+    let origin = browser_core::prompts::asker(&prompt.origin, prompt.top_origin.as_deref());
+    let message = browser_core::text::bounded_message(&prompt.message);
     let kind = kind_name(&prompt.kind);
-    let detail = if message.is_empty() { browser_core::prompts::meaning(kind).map(str::to_owned) } else { Some(message) };
-    let remember_allowed = matches!(prompt.kind, PromptKind::ExtensionAccess { .. })
+    let title: SharedString = match &prompt.kind {
+        PromptKind::ExtensionAccess { extension, key } => browser_core::extensions::install::access_title(extension, &b.extension_badge(key)).into(),
+        PromptKind::MaliciousDownload { file } => format!("\u{201C}{}\u{201D} may be harmful", ui::text::bounded_title(file)).into(),
+        _ => browser_core::prompts::title(kind).into(),
+    };
+    let realm = match &prompt.kind {
+        PromptKind::Credentials { realm, .. } => browser_core::prompts::realm(realm),
+        _ => None,
+    };
+    let wrong = matches!(prompt.kind, PromptKind::Credentials { failed: true, .. });
+    let detail = match (wrong, message.is_empty()) {
+        (true, _) => Some(question::words(browser_core::prompts::WRONG_SIGN_IN).text_color(Secure::warning()).into_any_element()),
+        (_, false) => Some(question::message(message).into_any_element()),
+        _ => browser_core::prompts::meaning(kind).map(|m| question::words(m).into_any_element()),
+    };
+    let remembers = matches!(prompt.kind, PromptKind::ExtensionAccess { .. })
         || b.model.active.is_some_and(|key| {
             let page = prompt.top_origin.as_deref().unwrap_or(&prompt.origin);
             b.level_for_tab(key, page).max(b.level_for_tab(key, &prompt.origin)) == shield::ShieldLevel::Standard
         });
-    let field = |input: gpui::Entity<ui::text_input::TextInput>| field(input.focus_handle(cx).is_focused(window)).w(px(320.)).py_0p5().child(input);
-    let warn = matches!(
-        prompt.kind,
-        PromptKind::MaliciousDownload { .. } | PromptKind::ResendForm | PromptKind::Alert | PromptKind::Confirm | PromptKind::Text { .. }
-    );
-    let glyph = Icon::named(browser_core::glyphs::glyph(kind)).unwrap_or(Icon::Info);
-    let tile = ui::controls::tinted_tile(glyph, 32., if warn { Secure::warning() } else { Secure::accent() });
+    let field = |input: gpui::Entity<ui::text_input::TextInput>| field(input.focus_handle(cx).is_focused(window)).w_full().py(px(7.)).child(input);
+    let color = match prompt.kind {
+        PromptKind::MaliciousDownload { .. } => Secure::danger(),
+        PromptKind::ResendForm => Secure::warning(),
+        _ => Secure::accent_text(),
+    };
+    let glyph = match prompt.kind {
+        PromptKind::Alert | PromptKind::Confirm | PromptKind::Text { .. } => Icon::Info,
+        _ => Icon::named(browser_core::glyphs::glyph(kind)).unwrap_or(Icon::Info),
+    };
     let keyed = browser_core::prompts::return_answers(kind);
     let main = move |button: Stateful<gpui::Div>| if keyed { button.child(ui::controls::key_cap_on("\u{21a9}", Theme::on_accent())) } else { button };
-    let answer = |remember: bool, accept: bool| {
+    let reply = |accept: bool| {
         cx.listener(move |b: &mut Browser, _, w, cx| {
-            if accept && b.prompt_guarded() {
+            if (accept || b.remember_permission) && b.prompt_guarded() {
                 return;
             }
-            b.remember_permission = remember;
             b.answer_prompt(accept, false, w, cx);
         })
     };
-    let silence = || {
-        secure_ghost_button("prompt-silence", "Block requests from this page").on_click(cx.listener(|b, _, w, cx| {
+    let accept = |text: &'static str, main: bool| question::answer("prompt-accept", text, main).on_click(reply(true));
+    let decline = |text: &'static str, main: bool| question::answer("prompt-decline", text, main).on_click(reply(false));
+    let buttons = match &prompt.kind {
+        k if k.is_permission() => vec![decline("Don\u{2019}t Allow", false), accept("Allow", true)],
+        PromptKind::Alert => vec![main(accept("OK", true))],
+        PromptKind::MaliciousDownload { .. } => vec![accept("Keep Anyway", false).text_color(Secure::danger()), decline("Delete File", true)],
+        PromptKind::ResendForm => vec![accept("Send Again", false), decline("Cancel", true)],
+        PromptKind::ClientCertificate { .. } => vec![decline("Cancel", false)],
+        PromptKind::Credentials { .. } => vec![decline("Cancel", false), accept("Sign In", true)],
+        _ => vec![decline("Cancel", false), main(accept("OK", true))],
+    };
+    let mut rows = vec![question::head(glyph, color, title.clone(), origin).into_any_element()];
+    rows.extend(realm.map(|r| question::words(r).into_any_element()));
+    rows.extend(detail);
+    if prompt.insecure && matches!(prompt.kind, PromptKind::Credentials { .. }) {
+        let warning = "This connection is not secure: the password would be sent unencrypted.";
+        rows.push(question::words(warning).text_color(Secure::warning()).into_any_element());
+    }
+    match &prompt.kind {
+        PromptKind::Text { .. } => rows.push(field(b.prompt_input.clone()).into_any_element()),
+        PromptKind::Credentials { .. } => {
+            let fields = [&b.auth_user, &b.auth_pass].map(|input| field(input.clone()));
+            rows.push(div().flex().flex_col().gap(px(8.)).children(fields).into_any_element());
+        }
+        PromptKind::ClientCertificate { names } => {
+            let names = names.iter().enumerate().map(|(i, name)| {
+                question::answer(("prompt-certificate", i), ui::text::bounded_title(name), false)
+                    .on_click(cx.listener(move |b: &mut Browser, _, w, cx| b.choose_certificate(i, w, cx)))
+            });
+            rows.push(div().flex().flex_col().gap(px(8.)).children(names).into_any_element());
+        }
+        k if k.is_permission() && remembers => {
+            let choice = |id: &'static str, text: &'static str, always: bool| {
+                question::choice(id, text, b.remember_permission == always).on_click(cx.listener(move |b: &mut Browser, _, _, cx| {
+                    b.remember_permission = always;
+                    cx.notify();
+                }))
+            };
+            rows.push(
+                question::choices("prompt-lasts", [choice("prompt-once", "This Time", false), choice("prompt-always", "Always", true)]).into_any_element(),
+            );
+        }
+        _ => {}
+    }
+    rows.push(question::answers(buttons).into_any_element());
+    if !matches!(prompt.kind, PromptKind::MaliciousDownload { .. } | PromptKind::ResendForm) {
+        let silence = question::aside("prompt-silence", "Block requests from this page").on_click(cx.listener(|b, _, w, cx| {
             b.remember_permission = false;
             b.answer_prompt(false, true, w, cx);
-        }))
+        }));
+        rows.push(silence.into_any_element());
+    }
+    Some((title, rows))
+}
+
+fn external_question(b: &Browser, cx: &mut Context<Browser>) -> Option<(SharedString, Vec<AnyElement>)> {
+    let pending = b.pending_external.as_ref().filter(|_| question::asked(b).is_some())?;
+    let asks = browser_core::prompts::app_asker(pending.tab.map(|_| pending.origin.as_deref().unwrap_or_default()));
+    let title = SharedString::from(browser_core::prompts::title("external"));
+    let answer = |id: &'static str, text: &'static str, open: bool| {
+        question::answer(id, text, open).on_click(cx.listener(move |b: &mut Browser, _, _, cx| b.resolve_external(open, cx)))
     };
-    let buttons = div().flex().flex_none().gap_2().items_center();
-    let buttons = match &prompt.kind {
-        k if k.is_permission() => buttons
-            .child(silence())
-            .child(secure_ghost_button("prompt-decline", "Deny").on_click(answer(false, false)))
-            .child(secure_button("prompt-accept", "Allow Once", !remember_allowed).on_click(answer(false, true)))
-            .when(remember_allowed, |d| d.child(secure_button("prompt-remember", "Always Allow", true).on_click(answer(true, true)))),
-        PromptKind::Alert => buttons.child(silence()).child(main(secure_button("prompt-accept", "OK", true)).on_click(answer(false, true))),
-        PromptKind::MaliciousDownload { .. } => buttons
-            .child(secure_button("prompt-accept", "Keep Anyway", false).text_color(Secure::danger()).on_click(answer(false, true)))
-            .child(secure_button("prompt-decline", "Cancel Download", true).on_click(answer(false, false))),
-        PromptKind::ResendForm => buttons
-            .child(secure_button("prompt-accept", "Send Again", false).text_color(Secure::danger()).on_click(answer(false, true)))
-            .child(secure_button("prompt-decline", "Cancel", true).on_click(answer(false, false))),
-        PromptKind::ClientCertificate { .. } => buttons.child(silence()).child(secure_ghost_button("prompt-decline", "Cancel").on_click(answer(false, false))),
-        PromptKind::Credentials { .. } => buttons
-            .child(silence())
-            .child(secure_ghost_button("prompt-decline", "Cancel").on_click(answer(false, false)))
-            .child(secure_button("prompt-accept", "Sign In", true).on_click(answer(false, true))),
-        _ => buttons
-            .child(silence())
-            .child(secure_ghost_button("prompt-decline", "Cancel").on_click(answer(false, false)))
-            .child(main(secure_button("prompt-accept", "OK", true)).on_click(answer(false, true))),
-    };
-    let certificates = match &prompt.kind {
-        PromptKind::ClientCertificate { names } => Some(names.clone()),
-        _ => None,
-    };
-    let card = floating()
-        .px_3()
-        .py_2p5()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_3()
-                .child(tile)
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .gap_0p5()
-                        .child(
-                            div().child(
-                                div()
-                                    .flex()
-                                    .flex_wrap()
-                                    .gap_x_1()
-                                    .child(div().font_weight(FontWeight::BOLD).child(lead))
-                                    .child(div().text_color(Secure::muted()).child(ask)),
-                            ),
-                        )
-                        .when_some(detail, |d, detail| d.child(div().text_size(px(TEXT_SMALL)).text_color(Secure::muted()).child(detail))),
-                )
-                .child(buttons),
-        )
-        .when(prompt.insecure && matches!(prompt.kind, PromptKind::Credentials { .. }), |d| {
-            d.child(div().text_color(Secure::warning()).child("This connection is not secure: the password would be sent unencrypted."))
-        })
-        .when(matches!(prompt.kind, PromptKind::Text { .. }), |d| d.child(field(b.prompt_input.clone())))
-        .when(matches!(prompt.kind, PromptKind::Credentials { .. }), |d| d.child(field(b.auth_user.clone())).child(field(b.auth_pass.clone())))
-        .when_some(certificates, |d, names| {
-            d.children(names.iter().enumerate().map(|(i, name)| {
-                secure_button(("prompt-certificate", i), ui::text::bounded_title(name), false)
-                    .on_click(cx.listener(move |b: &mut Browser, _, w, cx| b.choose_certificate(i, w, cx)))
-            }))
-        });
-    let tailed = prompt.kind.is_permission().then(|| prompt_tail(b.address.request.clone()));
-    Some((title, div().relative().flex_none().mb_2().child(card.mb_0()).children(tailed)))
+    let rows = vec![
+        question::head(Icon::ExternalLink, Secure::accent_text(), title.clone(), asks).into_any_element(),
+        question::words(ui::text::bounded_url(pending.url.as_str())).into_any_element(),
+        question::answers([answer("ext-cancel", "Cancel", false), answer("ext-open", "Open", true)]).into_any_element(),
+    ];
+    Some((title, rows))
+}
+
+/// The question's card above a page that cannot lie beneath it.
+fn question_above(b: &Browser, window: &Window, cx: &mut Context<Browser>) -> Option<(SharedString, gpui::Div)> {
+    question::asked(b).filter(|_| !b.page_beneath())?;
+    let mut title = None;
+    let card = ui::glass::on_sheet(true, || {
+        let (name, rows) = question(b, window, cx).unzip();
+        title = name;
+        question::card(rows.unwrap_or_default(), question::alarms(b))
+    });
+    let tailed = b.active_prompt().is_some_and(|p| p.kind.is_permission()).then(|| prompt_tail(b.address.request.clone()));
+    let left = question::beside_address(b).0 - f32::from(b.address.content.get().origin.x);
+    Some((title?, div().flex_none().mb_2().ml(px(left.max(0.))).child(div().w(px(question::WIDTH)).relative().child(card).children(tailed))))
 }
 
 fn prompt_tail(request: Rc<Cell<Bounds<Pixels>>>) -> impl IntoElement {
@@ -646,7 +662,7 @@ fn prompt_tail(request: Rc<Cell<Bounds<Pixels>>>) -> impl IntoElement {
             let tail = browser_core::prompts::tail(
                 (f(at.center().x), f(at.top()), f(at.bottom())),
                 (f(card.left()), f(card.right()), f(card.top()), f(card.bottom())),
-                Theme::radius_panel(),
+                question::RADIUS,
             );
             let (x, edge, out) = match tail {
                 _ if at.size.width <= px(0.) => return,
@@ -735,7 +751,7 @@ pub(crate) fn more_button(ix: usize, label: &str, selected: bool) -> Stateful<gp
         .child(icon(Icon::Ellipsis, ICON_SMALL, Theme::muted()))
 }
 
-fn suggestion_row(b: &Browser, ix: usize, s: &Suggestion) -> Stateful<gpui::Div> {
+pub(crate) fn suggestion_row(b: &Browser, ix: usize, s: &Suggestion) -> Stateful<gpui::Div> {
     let selected = ix == b.selected;
     let rejected = matches!(s.target, Target::Input(ui::command::Input::Rejected));
     let command = section(&s.target) == Section::Commands || matches!(s.target, Target::Act(..));
@@ -854,29 +870,70 @@ pub(crate) fn pixmap_image(pixmap: resvg::tiny_skia::Pixmap) -> Option<Arc<Rende
 /// The card is built without Liquid Glass: the platform draws its glass below the start page's
 /// backdrop, which would show through the card.
 fn start(b: &Browser, window: &Window, reduce: bool, cx: &mut Context<Browser>) -> AnyElement {
+    b.search_fx.update(cx, |fx, _| fx.reduce = reduce);
+    if crate::themes::floating_start() {
+        let floats = b.command_floats(cx);
+        b.start_backdrop.update(cx, |backdrop, _| backdrop.reduce = reduce);
+        let servers = ui::glass::over_page_layer(true, || local_servers(b, cx));
+        return crate::float::start(b, window, floats, servers, cx);
+    }
     let mark = start_mark();
-    Theme::without_liquid(|| start_card(b, window, reduce, mark, cx))
+    let card = Theme::without_liquid(|| start_card(b, window, reduce, mark, cx));
+    if !Theme::floats() {
+        return card;
+    }
+    div().flex_1().min_h_0().relative().flex().flex_col().child(card).child(crate::float::themes_button(b, cx)).into_any_element()
+}
+
+fn chip(content: gpui::Div) -> gpui::Div {
+    content
+        .h(px(28.))
+        .px_2p5()
+        .flex()
+        .items_center()
+        .gap_1p5()
+        .rounded(px(Theme::radius_control(28.)))
+        .sunken(Theme::radius_control(28.))
+        .text_size(px(TEXT_SMALL))
+        .text_color(Theme::muted())
+        .map(|d| ui::glass::control(d, Theme::radius_control(28.)))
+}
+
+/// The running local servers, while developer tools are on.
+fn local_servers(b: &Browser, cx: &mut Context<Browser>) -> Option<gpui::Div> {
+    b.devtools_on().then(|| {
+        let ports = b.local_servers.clone().unwrap_or_default();
+        surface(Theme::radius_panel())
+            .occlude()
+            .w(px(680.))
+            .max_w_full()
+            .p_2()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .text_size(px(TEXT_SMALL))
+            .text_color(Theme::muted())
+            .child(icon(Icon::Code, ICON_SMALL, Theme::muted()))
+            .child(devkit::localhost::heading(b.local_servers.as_deref()))
+            .children(ports.into_iter().map(|port| {
+                chip(div())
+                    .id(("server", port as usize))
+                    .cursor_pointer()
+                    .relative()
+                    .child(hover_fill(Theme::radius_row()))
+                    .child(SharedString::from(format!("localhost:{port}")))
+                    .on_click(cx.listener(move |b, _, w, cx| b.open_local_server(port, w, cx)))
+            }))
+            .child(button("servers-refresh", "Refresh", false).on_click(cx.listener(|b, _, _, cx| b.refresh_local_servers(cx))))
+    })
 }
 
 fn start_card(b: &Browser, window: &Window, reduce: bool, mark: AnyElement, cx: &mut Context<Browser>) -> AnyElement {
     let typing = b.command_mode.is_some() && !b.inline_editing();
     let input: AnyElement =
         if typing { b.command.clone().into_any_element() } else { div().text_color(Theme::faint()).child("Search or enter address").into_any_element() };
-    let space = b.model.current_space().map(|s| SharedString::from(ui::text::bounded_title(&s.space.name))).unwrap_or_default();
-    let (level, color) = b.current_loaded().map(|rt| (rt.profile.shield_level, rt.profile.color.clone())).unwrap_or_default();
-    let chip = |content: gpui::Div| {
-        content
-            .h(px(28.))
-            .px_2p5()
-            .flex()
-            .items_center()
-            .gap_1p5()
-            .rounded(px(Theme::radius_control(28.)))
-            .sunken(Theme::radius_control(28.))
-            .text_size(px(TEXT_SMALL))
-            .text_color(Theme::muted())
-            .map(|d| ui::glass::control(d, Theme::radius_control(28.)))
-    };
+    let level = b.current_loaded().map(|rt| rt.profile.shield_level).unwrap_or_default();
     let suggestions = div()
         .id("start-suggestions")
         .track_scroll(&b.suggestions_scroll)
@@ -897,7 +954,7 @@ fn start_card(b: &Browser, window: &Window, reduce: bool, mark: AnyElement, cx: 
             .enumerate()
             .map(|(ix, row)| row.on_click(cx.listener(move |b, _, window, cx| b.submit_command(ix, window, cx)))),
         );
-    let (space_at, shield_at) = (std::rc::Rc::<std::cell::Cell<_>>::default(), std::rc::Rc::<std::cell::Cell<_>>::default());
+    let shield_at = Rc::<std::cell::Cell<_>>::default();
     let card = ui::controls::glass_surface(Theme::radius_card())
         .id("start-card")
         .w_full()
@@ -940,55 +997,15 @@ fn start_card(b: &Browser, window: &Window, reduce: bool, mark: AnyElement, cx: 
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child(
-                        tab_stop(chip(div()).id("start-space"))
-                            .cursor_pointer()
-                            .relative()
-                            .child(hover_fill(Theme::radius_row()))
-                            .tooltip(tooltip("Space Options", None))
-                            .child(profile_dot(&color, 8.))
-                            .child(icon(Icon::Folder, 12., Theme::muted()))
-                            .child(space)
-                            .child(crate::address::measure(space_at.clone()))
-                            .on_click(cx.listener(move |b, _, w, cx| {
-                                b.menu_at = Some(space_at.get());
-                                b.space_menu(b.model.space_ix, w, cx);
-                                b.keep_command_focus(typing, w, cx);
-                            })),
-                    )
-                    .child(tab_stop(start_shield(level)).child(crate::address::measure(shield_at.clone())).on_click(cx.listener(move |b, _, w, cx| {
+                    .child(start_space(b, cx))
+                    .child(tab_stop(start_shield(level, false)).child(crate::address::measure(shield_at.clone())).on_click(cx.listener(move |b, _, w, cx| {
                         b.menu_at = Some(shield_at.get());
                         b.shield_menu(w, cx);
                         b.keep_command_focus(typing, w, cx);
                     }))),
             )
         });
-    let servers = b.devtools_on().then(|| {
-        let ports = b.local_servers.clone().unwrap_or_default();
-        surface(Theme::radius_panel())
-            .occlude()
-            .w(px(680.))
-            .max_w_full()
-            .p_2()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_2()
-            .text_size(px(TEXT_SMALL))
-            .text_color(Theme::muted())
-            .child(icon(Icon::Code, ICON_SMALL, Theme::muted()))
-            .child(devkit::localhost::heading(b.local_servers.as_deref()))
-            .children(ports.into_iter().map(|port| {
-                chip(div())
-                    .id(("server", port as usize))
-                    .cursor_pointer()
-                    .relative()
-                    .child(hover_fill(Theme::radius_row()))
-                    .child(SharedString::from(format!("localhost:{port}")))
-                    .on_click(cx.listener(move |b, _, w, cx| b.open_local_server(port, w, cx)))
-            }))
-            .child(button("servers-refresh", "Refresh", false).on_click(cx.listener(|b, _, _, cx| b.refresh_local_servers(cx))))
-    });
+    let servers = local_servers(b, cx);
     let card_at = b.start_backdrop.update(cx, |backdrop, _| {
         backdrop.reduce = reduce;
         backdrop.card.clone()
@@ -1020,11 +1037,11 @@ fn start_card(b: &Browser, window: &Window, reduce: bool, mark: AnyElement, cx: 
         .children((!typing).then(|| pinned_tiles(b, cx)).flatten())
         .children(crate::quick_links::row(b, typing, cx))
         .children(servers);
-    b.search_fx.update(cx, |fx, _| fx.reduce = reduce);
     div()
         .flex_1()
         .min_h_0()
         .relative()
+        .on_drop(cx.listener(Browser::drop_files))
         .when(typing && b.command_mode != Some(CommandMode::NewTab), |d| {
             d.on_mouse_down(gpui::MouseButton::Left, cx.listener(|b, _, w, cx| b.dismiss_overlay(w, cx)))
         })
@@ -1166,31 +1183,62 @@ fn pinned_tiles(b: &Browser, cx: &mut Context<Browser>) -> Option<gpui::Div> {
     })
 }
 
+/// The space whose tabs the start page opens; a click offers its options.
+pub(crate) fn start_space(b: &Browser, cx: &mut Context<Browser>) -> Stateful<gpui::Div> {
+    let typing = b.command_mode.is_some() && !b.inline_editing();
+    let space = b.model.current_space().map(|s| SharedString::from(ui::text::bounded_title(&s.space.name))).unwrap_or_default();
+    let color = b.current_loaded().map(|rt| rt.profile.color.clone()).unwrap_or_default();
+    let at = Rc::<std::cell::Cell<_>>::default();
+    tab_stop(chip(div()).id("start-space"))
+        .cursor_pointer()
+        .relative()
+        .child(hover_fill(Theme::radius_row()))
+        .tooltip(tooltip("Space Options", None))
+        .child(profile_dot(&color, 8.))
+        .child(icon(Icon::Folder, 12., Theme::muted()))
+        .child(space)
+        .child(crate::address::measure(at.clone()))
+        .on_click(cx.listener(move |b, _, w, cx| {
+            b.menu_at = Some(at.get());
+            b.space_menu(b.model.space_ix, w, cx);
+            b.keep_command_focus(typing, w, cx);
+        }))
+}
+
 /// The start card's Shield level, in the fixed security palette (threat model S29).
-fn start_shield(level: shield::ShieldLevel) -> Stateful<gpui::Div> {
+pub(crate) fn start_shield(level: shield::ShieldLevel, lake: bool) -> Stateful<gpui::Div> {
+    let (height, glyph, ink) = if lake { (36., 16., Secure::text()) } else { (28., 12., Secure::muted()) };
+    let radius = Theme::radius_control(height);
     div()
         .id("start-shield")
-        .h(px(28.))
+        .h(px(height))
         .px_2p5()
         .flex()
         .items_center()
         .gap_1p5()
-        .rounded(px(Theme::radius_control(28.)))
+        .rounded(px(radius))
         .bg(Secure::chip())
-        .map(|d| crate::toolbar::secure_field(d, Theme::radius_control(28.)))
+        .map(|d| crate::toolbar::secure_field(d, radius))
         .cursor_pointer()
         .relative()
-        .child(hover_fill_with(Theme::radius_control(28.), Secure::hover(), Secure::pressed()))
+        .child(hover_fill_with(radius, Secure::hover(), Secure::pressed()))
         .tooltip(tooltip(format!("Shield: {} — Change Level", level.label()), None))
         .font_family(ui::theme::SYSTEM_FONT)
-        .text_size(px(TEXT_SMALL))
-        .text_color(Secure::muted())
-        .child(icon(Icon::Shield, 12., Secure::muted()))
+        .when(!lake, |d| d.text_size(px(TEXT_SMALL)))
+        .text_color(ink)
+        .child(icon(Icon::Shield, glyph, ink))
         .child(level.label())
 }
 
 /// Height of the search row the effect frames; flames rise from its top edge.
 const SEARCH_ROW: f32 = 54.;
+
+/// The start page's floating search field, and its corners.
+pub(crate) const START_FIELD: f32 = 58.;
+
+fn search_shape() -> (f32, f32) {
+    if crate::themes::floating_start() { (START_FIELD, Theme::radius_control(START_FIELD)) } else { (SEARCH_ROW, Theme::radius_card()) }
+}
 
 /// The theme's search bar effect behind the start and command card (`browser_core::effects`),
 /// redrawn at `effects::FPS` while its window is the active one of the active app; its own view,
@@ -1208,12 +1256,13 @@ impl gpui::Render for SearchFx {
         let animate = !self.reduce && effect.fps() > 0.;
         let elapsed = self.motion.elapsed(animate, std::time::Duration::from_secs_f32(1. / effect.fps().max(1.)), window, cx);
         let t = if animate { style.clock(elapsed) } else { effects::STILL };
-        let (side, rise) = effects::reach(effect, SEARCH_ROW);
+        let (row, corner) = search_shape();
+        let (side, rise) = effects::reach(effect, row);
         let color = style.color(0).map_or_else(Theme::accent, gpui::rgba);
-        let layer = div().absolute().top(px(-rise)).left(px(-side)).right(px(-side)).bottom(px(-side)).overflow_hidden();
+        let layer = div().absolute().top(px(-rise)).left(px(-side)).right(px(-side)).bottom(px(-side));
         // The card sits on an opaque copy of the page colour, so the effect never shows through a
         // translucent card behind its text.
-        let card = || div().absolute().top(px(rise)).left(px(side)).right(px(side)).bottom(px(side)).rounded(px(Theme::radius_card()));
+        let card = || div().absolute().top(px(rise)).left(px(side)).right(px(side)).bottom(px(side)).rounded(px(corner));
         let underlay = card().bg(Rgba { a: 1., ..Theme::page() });
         if effect == Effect::None {
             return layer;
@@ -1222,12 +1271,12 @@ impl gpui::Render for SearchFx {
             |_, _, _| {},
             move |bounds, (), window, _| {
                 let w = f32::from(bounds.size.width) - 2. * side;
-                let h = if effect.around_card() { f32::from(bounds.size.height) - rise - side } else { SEARCH_ROW };
+                let h = if effect.around_card() { f32::from(bounds.size.height) - rise - side } else { row };
                 let disc = |x: f32, y: f32, radius: f32| {
                     let at = gpui::point(bounds.origin.x + px(side + x - radius), bounds.origin.y + px(rise + y - radius));
                     gpui::Bounds::new(at, gpui::size(px(radius * 2.), px(radius * 2.)))
                 };
-                let shaded: Vec<_> = effects::frame(&style, w, h, Theme::radius_card(), t)
+                let shaded: Vec<_> = effects::frame(&style, w, h, corner, t)
                     .into_iter()
                     .enumerate()
                     .filter(|(_, p)| p.alpha > 0.01)

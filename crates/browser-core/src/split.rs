@@ -3,6 +3,8 @@
 
 //! Split view: two to four tabs of a space shown at once, and every split of a window.
 
+use serde_json::{Value, json};
+
 pub const MAX_PANES: usize = 4;
 /// The narrowest a column and the lowest a row get, as a share of the split's size.
 pub const MIN_RATIO: f32 = 0.2;
@@ -338,6 +340,34 @@ impl<K: PartialEq + Copy> Splits<K> {
         self.resize(key, Divider::Row, 0.5) || column
     }
 
+    /// The splits as they are kept over a restart, each pane by the id `id` gives; a split with a pane that has none is left out.
+    pub fn kept(&self, id: impl Fn(K) -> Option<i64>) -> Value {
+        let kept = self.0.iter().filter_map(|s| {
+            let panes = s.panes.iter().map(|k| id(*k)).collect::<Option<Vec<_>>>()?;
+            Some(json!({ "panes": panes, "ratio": s.ratio, "row": s.row, "stacked": s.stacked }))
+        });
+        kept.collect()
+    }
+
+    /// The splits `kept` wrote, of the panes `pane` still finds. The panes of a split share one place, the space `pane` names.
+    pub fn restored<P: PartialEq>(kept: &Value, pane: impl Fn(i64) -> Option<(K, P)>) -> Self {
+        let mut splits = Self::default();
+        for split in kept.as_array().into_iter().flatten() {
+            let found: Vec<(K, P)> = split["panes"].as_array().into_iter().flatten().filter_map(|id| pane(id.as_i64()?)).collect();
+            let share = |name: &str| split[name].as_f64().map_or(0.5, |share| clamp(share as f32));
+            let mut panes: Vec<K> = Vec::new();
+            for (key, place) in &found {
+                if *place == found[0].1 && !splits.contains(*key) {
+                    panes = with_pane(&panes, *key).unwrap_or(panes);
+                }
+            }
+            if panes.len() >= 2 {
+                splits.0.push(Split { panes, ratio: share("ratio"), row: share("row"), stacked: split["stacked"] == true });
+            }
+        }
+        splits
+    }
+
     /// The Split View menu of `key` while `active` is the active tab.
     pub fn menu(&self, active: Option<K>, key: K) -> Menu {
         let member = self.contains(key);
@@ -369,6 +399,22 @@ mod tests {
 
     fn panes(splits: &Splits<u8>) -> Vec<&[u8]> {
         splits.0.iter().map(Split::panes).collect()
+    }
+
+    #[test]
+    fn splits_come_back_with_the_panes_that_are_still_in_one_space() {
+        let mut s = splits(&[&[1, 2, 3], &[4, 5]]);
+        assert!(s.rotate(1) && s.resize(1, Divider::Row, 0.3));
+        let kept = s.kept(|k| Some(k.into()));
+        let here = |id: i64| Some((id as u8, 0));
+        assert_eq!(Splits::restored(&kept, here), s);
+        assert_eq!(panes(&Splits::restored(&kept, |id| here(id).filter(|_| id != 2 && id != 5))), [[1, 3]]);
+        assert_eq!(panes(&Splits::restored(&kept, |id| Some((id as u8, id == 3)))), [[1, 2], [4, 5]], "a pane in another space");
+        assert_eq!(s.kept(|k| (k != 4).then_some(k.into())).as_array().unwrap().len(), 1, "a split with a private pane is not kept");
+        let odd = json!([{ "panes": [1, 1, 2, 3, 4, 5], "ratio": 9 }, { "panes": [1, 6] }, { "panes": "x" }, 3]);
+        let odd = Splits::restored(&odd, here);
+        assert_eq!((panes(&odd), odd.of(1).unwrap().ratio, odd.of(1).unwrap().row), (vec![&[1, 2, 3, 4][..]], 1. - MIN_RATIO, 0.5));
+        assert!(Splits::restored(&Value::Null, here).0.is_empty());
     }
 
     #[test]

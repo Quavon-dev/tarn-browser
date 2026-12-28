@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use browser_core::bookmarks::{self, title_or_host};
 use browser_core::import::{self as data, Kinds, Source};
 use browser_core::library::{self, HISTORY_LOAD, LIST_ROWS as MAX_LIST, SECTION_ROWS as MAX_ROWS, ago};
-use browser_core::snapshot::{self, LoadError, SpaceSnapshot};
+use browser_core::snapshot::{self, SpaceSnapshot};
 use engine::menu::Item as MenuItem;
 use futures::channel::oneshot;
 use gpui::{
@@ -33,7 +33,7 @@ use crate::browser::{Browser, CommandMode, TabKey, now, tab_host};
 use crate::peek::{popup_options, remove_after_exit};
 use crate::prefs::Pref;
 use crate::settings::thousands;
-use crate::sidebar::{SIDEBAR_MARGIN, site_icon};
+use crate::sidebar::site_icon;
 
 const CARD_WIDTH: f32 = 380.;
 const SEARCH_HEIGHT: f32 = 44.;
@@ -102,14 +102,6 @@ fn detect_sources() -> Vec<Source> {
     std::env::home_dir().map(|home| data::sources(&home)).unwrap_or_default()
 }
 
-fn snapshot_error(e: LoadError) -> &'static str {
-    match e {
-        LoadError::Missing => "This snapshot no longer exists.",
-        LoadError::Unreadable => "This snapshot could not be read.",
-        LoadError::NewerVersion => "This snapshot was saved by a newer version of Tarn.",
-    }
-}
-
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Page {
     Home,
@@ -164,6 +156,7 @@ enum Cmd {
     NewFolder,
     ToggleBookmark(TabKey),
     CopyLink(String),
+    RetryDownload(Download),
     RemoveDownload(Id),
     RemoveHistory(String),
 }

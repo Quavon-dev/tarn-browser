@@ -3,11 +3,11 @@
 
 use std::sync::{Arc, Mutex};
 
+use mobile_core::data::Memory;
+use mobile_core::shell::Shell;
 use nsh_core::MountItem;
 use nsh_engine::{EngineConfig, Root};
 use nsh_testing::Headless;
-use tarn_mobile::data::Memory;
-use tarn_mobile::shell::Shell;
 
 #[test]
 fn the_original_logo_pref_shows_the_original_mark() {
@@ -31,11 +31,11 @@ fn the_original_logo_pref_shows_the_original_mark() {
         }
     });
     app.wait_for("label:Menu").unwrap();
-    app.wait_for("label:Get started").unwrap();
+    app.wait_for("label:Get Started").unwrap();
     if app.screen().matches("label:Skip Intro").unwrap() {
         app.press("label:Skip Intro").unwrap();
     }
-    app.press("label:Get started").unwrap();
+    app.press("label:Get Started").unwrap();
     app.wait_for("label:Skip").unwrap();
     app.press("label:Skip").unwrap();
     app.wait_for("label:Menu").unwrap();

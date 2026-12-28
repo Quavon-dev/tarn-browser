@@ -8,6 +8,8 @@ mod component;
 #[cfg(target_os = "ios")]
 mod cookies;
 mod data;
+#[cfg(target_os = "ios")]
+mod device;
 pub mod ext_scripts;
 #[cfg(target_os = "ios")]
 mod ext_view;
@@ -23,11 +25,17 @@ pub mod folders;
 #[cfg(target_os = "ios")]
 mod handler;
 #[cfg(target_os = "ios")]
+pub mod host;
+pub mod loads;
+#[cfg(target_os = "ios")]
 mod mini_window;
 #[cfg(target_os = "ios")]
 mod page_root;
+pub mod rebuild;
 #[cfg(target_os = "ios")]
 mod scripts;
+#[cfg(target_os = "ios")]
+mod shell;
 pub mod store_link;
 #[cfg(target_os = "ios")]
 mod stores;
@@ -41,8 +49,19 @@ mod transfers;
 mod webkit;
 pub mod zoom;
 
-#[cfg(target_os = "ios")]
-pub use component::register;
 pub use data::{BURNER_PREFIX, Data, PRIVATE_PREFIX, StoreKind, burner_id, store_kind};
-#[cfg(target_os = "ios")]
-pub use stores::{remove_store, store_removed};
+
+#[cfg(test)]
+mod tests {
+    /// What Apple asks of an app that may be the default browser.
+    #[test]
+    fn the_app_opens_web_links_and_asks_for_nothing_a_browser_may_not() {
+        let plist = include_str!("../Info.plist");
+        for scheme in ["http", "https"] {
+            assert!(plist.contains(&format!("<string>{scheme}</string>")), "{scheme}");
+        }
+        for key in ["NSPhotoLibraryUsage", "NSLocationAlways", "NSHomeKit", "NSBluetoothAlways", "NSHealth"] {
+            assert!(!plist.contains(key), "{key}");
+        }
+    }
+}

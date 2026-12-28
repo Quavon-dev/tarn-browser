@@ -19,7 +19,9 @@ pub mod lifecycle;
 pub mod listen;
 pub mod logins;
 pub mod nav_policy;
+pub mod page_edge;
 pub mod page_scripts;
+pub mod page_tree;
 #[cfg(target_os = "macos")]
 pub mod passwords;
 pub mod qr;
@@ -42,8 +44,11 @@ pub use biometrics::confirm_owner;
 #[cfg(windows)]
 mod owner_windows;
 #[cfg(windows)]
-pub use owner_windows::confirm_owner;
-#[cfg(any(windows, all(target_os = "macos", feature = "chromium")))]
+pub use owner_windows::{confirm_owner, confirm_owner_in_front};
+#[cfg(any(windows, feature = "chromium"))]
+pub mod chromium;
+#[cfg(all(target_os = "linux", not(feature = "chromium")))]
+#[path = "chromium_none.rs"]
 pub mod chromium;
 #[cfg(target_os = "macos")]
 #[cfg_attr(not(feature = "chromium"), allow(dead_code))]
@@ -54,10 +59,17 @@ mod data_store;
 mod delegates;
 #[cfg(target_os = "macos")]
 pub mod extensions;
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", windows, target_os = "linux"))]
 mod load_gate;
-#[cfg(any(target_os = "macos", windows))]
-pub use load_gate::{hold_for_filter_lists, release_filter_lists, release_filter_matcher};
+#[cfg(any(windows, feature = "chromium"))]
+pub mod osr;
+#[cfg(all(target_os = "linux", not(feature = "chromium")))]
+#[path = "osr_none.rs"]
+pub mod osr;
+#[cfg(target_os = "macos")]
+mod rule_compiler;
+#[cfg(any(target_os = "macos", windows, target_os = "linux"))]
+pub use load_gate::{FilterHold, filter_lists_held, filter_matcher_held, hold_for_filter_lists, release_filter_matcher};
 #[cfg(any(target_os = "macos", windows))]
 mod native_window;
 #[cfg(any(target_os = "macos", windows))]
@@ -66,9 +78,11 @@ pub use native_window::native_window;
 pub mod menu;
 #[cfg(any(target_os = "macos", windows))]
 mod menu_item;
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", windows, feature = "chromium"))]
 mod page;
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(target_os = "macos")]
+mod page_view;
+#[cfg(any(target_os = "macos", windows, target_os = "linux"))]
 mod prompts;
 #[cfg(target_os = "macos")]
 pub mod share;
@@ -83,7 +97,7 @@ mod webview;
 
 #[cfg(windows)]
 mod data_store_windows;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 #[path = "extensions_windows.rs"]
 pub mod extensions;
 #[cfg(windows)]
@@ -100,6 +114,9 @@ pub mod share;
 #[cfg(windows)]
 #[path = "speech_windows.rs"]
 pub mod speech;
+#[cfg(target_os = "linux")]
+#[path = "speech_linux.rs"]
+pub mod speech;
 #[cfg(windows)]
 mod tarn_page_windows;
 #[cfg(windows)]
@@ -111,7 +128,9 @@ pub use chromium::runtime::set_swipe_navigation;
 pub use data_store::{DataStore, FilterLists, builtin_rules_failed, prepare_builtin_rules};
 #[cfg(windows)]
 pub use data_store_windows::{DataStore, FilterLists, builtin_rules_failed, prepare_builtin_rules};
-pub use events::{Event, Protection};
+#[cfg(target_os = "linux")]
+pub use events::Popup;
+pub use events::{AuthStep, Event, HiddenStep, Protection};
 #[cfg(windows)]
 pub use host_windows::{
     Host, MIN_ZOOM, Popup, alert, app_active, app_icon_png, bundle_identifier, input_idle, is_default_browser, local_app_data, make_default_browser,
@@ -119,8 +138,12 @@ pub use host_windows::{
     screenshot_location, shift_held,
 };
 pub use nav_policy::{Features, SiteFor};
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(target_os = "macos")]
+pub use page_view::give_keyboard_only_from_shell;
+#[cfg(any(target_os = "macos", windows, target_os = "linux"))]
 pub use prompts::{Prompt, PromptKind};
+#[cfg(target_os = "macos")]
+pub use rule_compiler::{compile_apart, compiler_process};
 #[cfg(windows)]
 pub use tarn_page_windows::{ExtensionPage, dismiss_popup as dismiss_extension_popup};
 #[cfg(target_os = "macos")]
@@ -131,6 +154,7 @@ pub use view::WebView;
 pub use view_windows::WebView;
 #[cfg(target_os = "macos")]
 pub use webview::{
-    Host, MIN_ZOOM, Popup, alert, app_active, app_icon_png, bundle_identifier, input_idle, is_default_browser, make_default_browser, modifier_held,
-    open_external, option_held, reduce_motion, reveal_in_finder, screen_insets, screenshot_location, shift_held,
+    Host, MIN_ZOOM, Popup, alert, app_active, app_icon_png, bundle_identifier, extends_background, input_idle, is_default_browser, macos_version,
+    make_default_browser, modifier_held, open_external, option_held, reduce_motion, reveal_in_finder, runs_twice, screen_insets, screenshot_location,
+    shift_held,
 };

@@ -299,6 +299,8 @@ mod tests {
 
     #[test]
     fn this_process_has_a_footprint_and_uses_cpu() {
+        // The test program alone may hold less than the least it is asked for.
+        let held = std::hint::black_box(vec![1u8; 4 << 20]);
         let before = super::usage(std::process::id() as i32).unwrap();
         let start = std::time::Instant::now();
         while start.elapsed() < std::time::Duration::from_millis(50) {
@@ -306,6 +308,7 @@ mod tests {
         }
         let after = super::usage(std::process::id() as i32).unwrap();
         assert!(before.footprint > 1 << 20);
+        drop(held);
         assert!(after.cpu_ns > before.cpu_ns, "{before:?} {after:?}");
         assert!(super::usage(-1).is_none());
     }

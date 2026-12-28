@@ -8,10 +8,23 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use shield::ShieldLevel;
 
+use crate::text::bounded_origin;
+
 /// "Visit Anyway", Keep on a flagged download, a notice's offer, "Open" in another app and a
 /// permission prompt's Allow ignore clicks this long after any of them appears or moves, so a page
 /// cannot time a click to land on them.
 pub const BYPASS_DELAY: Duration = Duration::from_millis(700);
+
+/// What a screen reader adds to a button that takes no press for `BYPASS_DELAY`.
+pub const WAITS_NOTE: &str = "This button works in a moment.";
+
+/// The bar that stands for an extension's sign-in the user left for another tab.
+pub fn sign_in_waits(host: &str) -> String {
+    format!("The sign-in at {host} is waiting for you.")
+}
+
+/// The most questions one page may have waiting; more are declined unasked.
+pub const MAX_QUEUED: usize = 8;
 
 pub fn stable(since: Instant, now: Instant) -> bool {
     now.saturating_duration_since(since) >= BYPASS_DELAY
@@ -28,10 +41,45 @@ pub fn restart(since: &mut Instant, rest: Instant) {
 pub const PROTECTED_MEDIA: &str = "protected media";
 
 /// Permission kinds a profile can remember per origin.
-pub const PERMISSIONS: [&str; 4] = ["camera", "microphone", "location", PROTECTED_MEDIA];
+pub const PERMISSIONS: [&str; 5] = ["camera", "microphone", CAMERA_AND_MICROPHONE, "location", PROTECTED_MEDIA];
 
-/// After the origin of the page a form was sent to, when Back or Forward would send it again.
-pub const RESEND_ASK: &str = "would get your form again";
+/// Under a sign-in the server refused; the name typed before stays, never the password.
+pub const WRONG_SIGN_IN: &str = "Wrong user name or password.";
+
+const CAMERA_AND_MICROPHONE: &str = "camera+microphone";
+
+/// The remembered answer to a request for `kind`, `None` to ask; `stored` reads the origin's own
+/// decision for one kind. An answer for camera and microphone together covers each of them, and
+/// their own answers cover the pair: one Deny refuses it, both Allow allow it. A kind's own
+/// decision, "ask" included, comes first, except that for the pair a Deny or "ask" for one part does.
+pub fn remembered(kind: &str, stored: impl Fn(&str) -> Option<String>) -> Option<bool> {
+    let read = |kind: &str| {
+        stored(kind).map(|decision| match decision.as_str() {
+            "allow" => Some(true),
+            "deny" => Some(false),
+            _ => None,
+        })
+    };
+    if kind == CAMERA_AND_MICROPHONE {
+        let parts = ["camera", "microphone"].map(read);
+        if parts.contains(&Some(Some(false))) {
+            return Some(false);
+        } else if parts.contains(&Some(None)) {
+            return None;
+        }
+    }
+    if let Some(own) = read(kind) {
+        return own;
+    }
+    match kind {
+        "camera" | "microphone" => read(CAMERA_AND_MICROPHONE).flatten(),
+        CAMERA_AND_MICROPHONE => match (read("camera").flatten(), read("microphone").flatten()) {
+            (Some(true), Some(true)) => Some(true),
+            _ => None,
+        },
+        _ => None,
+    }
+}
 
 pub fn meaning(kind: &str) -> Option<&'static str> {
     Some(match kind {
@@ -49,6 +97,47 @@ pub fn meaning(kind: &str) -> Option<&'static str> {
         "external" => "Tarn hands the link to the app that opens it.",
         _ => return None,
     })
+}
+
+/// The question a prompt's card opens with, above the origin that asks.
+pub fn title(kind: &str) -> &'static str {
+    match kind {
+        "camera" => "Use your camera?",
+        "microphone" => "Use your microphone?",
+        "camera and microphone" | CAMERA_AND_MICROPHONE => "Use camera and microphone?",
+        "location" | "geolocation" => "Use your location?",
+        PROTECTED_MEDIA => "Play protected content?",
+        "credentials" => "Sign in",
+        "certificate" => "Which certificate identifies you?",
+        "extension" => "Let the extension read this site?",
+        "malicious download" => "This file may be harmful",
+        "resend form" => "Send your form again?",
+        "external" => "Open in another app?",
+        _ => "This page says",
+    }
+}
+
+/// Who asks: the origin, and the page around it where `top` names another.
+pub fn asker(origin: &str, top: Option<&str>) -> String {
+    match top.filter(|top| !top.is_empty() && *top != origin) {
+        Some(top) => format!("{} (embedded in {})", bounded_origin(origin), bounded_origin(top)),
+        None => bounded_origin(origin),
+    }
+}
+
+/// Who asks to open another app: `None` for a link the user opened in Tarn itself, an empty origin where the
+/// engine does not say which page or frame it was.
+pub fn app_asker(origin: Option<&str>) -> String {
+    match origin {
+        None => "You opened this link".to_owned(),
+        Some("") => "A page asks".to_owned(),
+        Some(origin) => format!("{} asks", bounded_origin(origin)),
+    }
+}
+
+/// Whether a prompt's card draws the warning or danger colour, so its glass must keep them readable.
+pub fn alarms(kind: &str, insecure: bool) -> bool {
+    insecure || matches!(kind, "resend form" | "malicious download")
 }
 
 /// Return answers a prompt of `kind` with its main button, which then shows the key: only an
@@ -92,24 +181,13 @@ pub struct Prompt {
     pub top_origin: Option<String>,
 }
 
-impl Prompt {
-    /// What the site asks, after its origin in bold; a sign-in names its realm, which the server
-    /// sets, bounded.
-    pub fn ask(&self) -> String {
-        match self.kind.as_str() {
-            "alert" | "confirm" | "text" => "says".to_owned(),
-            "credentials" => match self.realm.as_deref().map(crate::text::bounded_title).filter(|r| !r.is_empty()) {
-                Some(realm) => format!("asks you to sign in ({realm})"),
-                None => "asks you to sign in".to_owned(),
-            },
-            "camera+microphone" | "camera and microphone" => "wants to use your camera and microphone".to_owned(),
-            "certificate" => "asks for a certificate to identify you".to_owned(),
-            PROTECTED_MEDIA => "wants to play protected content".to_owned(),
-            "resend form" => RESEND_ASK.to_owned(),
-            kind => format!("wants to use your {kind}"),
-        }
-    }
+/// What a site calls the place it asks to sign in to. The server sets it.
+pub fn realm(realm: &str) -> Option<String> {
+    let realm = crate::text::bounded_title(realm);
+    (!realm.is_empty()).then(|| format!("The site calls this \u{201C}{realm}\u{201D}."))
+}
 
+impl Prompt {
     pub fn from_event(data: &Value) -> Option<Prompt> {
         let text = |field: &str| data.get(field).and_then(Value::as_str).map(str::to_owned);
         Some(Prompt {
@@ -162,6 +240,28 @@ impl Prompt {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_answer_for_camera_and_microphone_covers_each_of_them() {
+        let answer = |kind: &str, stored: &[(&str, &str)]| remembered(kind, |k| stored.iter().find(|(s, _)| *s == k).map(|(_, d)| (*d).to_owned()));
+        let pair = CAMERA_AND_MICROPHONE;
+        assert_eq!(answer("camera", &[]), None);
+        assert_eq!(answer("camera", &[("camera", "deny")]), Some(false));
+        assert_eq!(answer("camera", &[(pair, "deny")]), Some(false));
+        assert_eq!(answer("microphone", &[(pair, "allow")]), Some(true));
+        assert_eq!(answer("microphone", &[(pair, "allow"), ("microphone", "deny")]), Some(false), "its own answer first");
+        assert_eq!(answer("camera", &[(pair, "deny"), ("camera", "ask")]), None, "Ask set in Site Settings asks");
+        assert_eq!(answer("microphone", &[("camera", "allow")]), None);
+        assert_eq!(answer(pair, &[("camera", "allow")]), None, "one part is not both");
+        assert_eq!(answer(pair, &[("camera", "allow"), ("microphone", "deny")]), Some(false));
+        assert_eq!(answer(pair, &[("camera", "allow"), ("microphone", "allow")]), Some(true));
+        assert_eq!(answer(pair, &[(pair, "allow"), ("camera", "deny")]), Some(false), "a later Deny for one part");
+        assert_eq!(answer(pair, &[(pair, "ask"), ("microphone", "deny")]), Some(false));
+        assert_eq!(answer(pair, &[(pair, "allow"), ("camera", "ask")]), None, "Ask for one part asks");
+        assert_eq!(answer(pair, &[("camera", "ask"), ("microphone", "deny")]), Some(false));
+        assert_eq!(answer(pair, &[(pair, "ask"), ("camera", "allow"), ("microphone", "allow")]), None);
+        assert_eq!(answer("location", &[(pair, "allow")]), None);
+    }
 
     #[test]
     fn return_answers_only_an_alert_or_a_confirm() {
@@ -239,7 +339,7 @@ mod tests {
         assert!(drm.refused(false, ShieldLevel::Lockdown));
         assert!(drm.refused(true, ShieldLevel::Standard), "private spaces and burner tabs");
         assert!(drm.remembered_at(ShieldLevel::Standard));
-        assert_eq!(drm.ask(), "wants to play protected content");
+        assert_eq!(title(&drm.kind), "Play protected content?");
         assert!(meaning(PROTECTED_MEDIA).is_some_and(|m| m.contains("identifier")));
         let camera = prompt(json!({ "id": 2, "kind": "camera", "origin": "https://a.test" }));
         assert!(!camera.refused(true, ShieldLevel::Standard), "other permissions keep their own rules");
@@ -266,16 +366,31 @@ mod tests {
     }
 
     #[test]
-    fn a_prompt_says_what_the_site_asks() {
-        let ask =
-            |kind: &str, realm: Option<&str>| Prompt::from_event(&json!({ "id": 1, "kind": kind, "origin": "https://a.test", "realm": realm })).unwrap().ask();
-        assert_eq!(ask("confirm", None), "says");
-        assert_eq!(ask("camera+microphone", None), "wants to use your camera and microphone");
-        assert_eq!(ask("credentials", Some("")), "asks you to sign in");
-        assert_eq!(ask("credentials", Some("Admin")), "asks you to sign in (Admin)");
-        assert_eq!(ask("certificate", None), "asks for a certificate to identify you");
-        assert_eq!(ask("resend form", None), RESEND_ASK, "Tarn asks, not the page");
+    fn a_question_names_who_asks() {
+        assert_eq!(asker("https://a.test", Some("https://b.test")), "https://a.test (embedded in https://b.test)");
+        for top in [None, Some(""), Some("https://a.test")] {
+            assert_eq!(asker("https://a.test", top), "https://a.test");
+        }
+        assert_eq!(app_asker(Some("https://a.test")), "https://a.test asks");
+        assert_eq!(app_asker(Some("")), "A page asks", "an unnamed page is never shown as the user's own action");
+        assert_eq!(app_asker(None), "You opened this link");
+    }
+
+    #[test]
+    fn a_sign_in_names_what_the_site_calls_it_and_no_more_than_fits() {
+        assert_eq!(realm("Admin").as_deref(), Some("The site calls this \u{201C}Admin\u{201D}."));
+        assert_eq!(realm(""), None);
+        assert!(realm(&"r".repeat(5000)).unwrap().len() < 600);
+    }
+
+    #[test]
+    fn every_kind_has_its_own_question() {
+        for kind in PERMISSIONS.into_iter().chain([CAMERA_AND_MICROPHONE, "resend form", "malicious download", "extension", "external"]) {
+            assert_ne!(title(kind), title("alert"), "{kind} is Tarn's own question, not the page's words");
+        }
+        for page in ["alert", "confirm", "text"] {
+            assert_eq!(title(page), "This page says");
+        }
         assert!(meaning("resend form").is_some_and(|m| m.contains("sends the form again")));
-        assert!(ask("credentials", Some(&"r".repeat(5000))).len() < 600);
     }
 }

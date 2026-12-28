@@ -1,12 +1,11 @@
 // SPDX-FileCopyrightText: The Tarn contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Web extensions run in WebKit only; on Windows none load, and the shell's extension surfaces
-//! stay empty.
+//! What WebKit's own support for extensions offers, for Windows and Linux, where none load that way.
 
 use std::path::{Path, PathBuf};
 
-const UNSUPPORTED: &str = "Extensions are not available on Windows yet.";
+const UNSUPPORTED: &str = "This extension runs in WebKit only, which Tarn has on macOS.";
 
 #[derive(Clone)]
 pub struct Extension {
@@ -86,7 +85,13 @@ pub fn denied_request(_seed: &str, _key: &str) -> bool {
 
 pub fn clear_denied_request(_seed: &str, _key: &str) {}
 
+pub fn popup_showing() -> bool {
+    false
+}
+
 pub fn on_host_decision(_handler: impl Fn(HostDecision) + 'static) {}
+
+pub fn leave_out_web_search() {}
 
 pub fn on_open_tab(_handler: impl Fn(String, url::Url, bool) + 'static) {}
 

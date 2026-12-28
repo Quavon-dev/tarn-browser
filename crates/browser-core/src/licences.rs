@@ -58,11 +58,14 @@ mod tests {
 
     #[test]
     fn shipped_lists_parse() {
-        for text in [include_str!("../../../packaging/third-party-licenses-ios.txt"), include_str!("../../../packaging/third-party-licenses-android.txt")] {
+        for (text, shipped) in [
+            (include_str!("../../../packaging/third-party-licenses-ios.txt"), "nsh-core "),
+            (include_str!("../../../packaging/third-party-licenses-android.txt"), "jni "),
+        ] {
             let found = sections(text);
             assert!(found.len() > 100);
             assert_eq!(found[0].title, "Third-party software in Tarn");
-            assert!(found.iter().any(|s| s.title.starts_with("nsh-core ")));
+            assert!(found.iter().any(|s| s.title.starts_with(shipped)));
         }
     }
 }

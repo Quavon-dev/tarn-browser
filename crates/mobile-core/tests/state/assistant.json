@@ -1,0 +1,162 @@
+{
+  "attach": [
+    {
+      "call": {
+        "act": "attachPage",
+        "do": "assistant"
+      },
+      "glyph": "file-text",
+      "label": "Attach Page"
+    },
+    {
+      "call": {
+        "act": "pane",
+        "do": "assistant",
+        "id": "tabs"
+      },
+      "glyph": "app-window",
+      "label": "Attach Tab",
+      "on": false
+    },
+    {
+      "call": {
+        "act": "pane",
+        "do": "assistant",
+        "id": "notes"
+      },
+      "glyph": "pencil",
+      "label": "Attach Note",
+      "on": false
+    }
+  ],
+  "chips": [],
+  "close": {
+    "call": {
+      "act": "close",
+      "do": "assistant"
+    },
+    "glyph": "close",
+    "label": "Close Assistant"
+  },
+  "commands": null,
+  "empty": {
+    "pills": [
+      {
+        "call": {
+          "act": "command",
+          "do": "assistant",
+          "ix": 0
+        },
+        "label": "Summarize"
+      },
+      {
+        "call": {
+          "act": "command",
+          "do": "assistant",
+          "ix": 1
+        },
+        "label": "Explain"
+      },
+      {
+        "call": {
+          "act": "command",
+          "do": "assistant",
+          "ix": 2
+        },
+        "label": "Improve Writing"
+      },
+      {
+        "call": {
+          "act": "command",
+          "do": "assistant",
+          "ix": 3
+        },
+        "label": "Fix Spelling"
+      },
+      {
+        "call": {
+          "act": "command",
+          "do": "assistant",
+          "ix": 4
+        },
+        "label": "Translate"
+      }
+    ],
+    "sent": "Nothing is sent until you press Send or a command. A send carries your question, the earlier turns of this chat and only what you attached: a page (its address without query or fragment, its title and text), a note, a calendar event where Tarn offers that (its title, date, times and place) or, with Chat with history on, the history entries you added. Group with Assistant in Clean Up sends the id, site and title of loose tabs, Tidy Tab Titles the site and title of pinned tabs, Browse for Me the pages it read for your question and Summarize in a link preview that page, only when you press it.",
+    "text": "Ask about the page or anything. Type / for a command."
+  },
+  "head": [
+    {
+      "call": {
+        "act": "pane",
+        "do": "assistant",
+        "id": "chats"
+      },
+      "glyph": "history",
+      "label": "Saved Chats",
+      "on": false
+    },
+    {
+      "call": {
+        "act": "new",
+        "do": "assistant"
+      },
+      "glyph": "square-pen",
+      "label": "New Chat"
+    }
+  ],
+  "last": [],
+  "model": {
+    "call": {
+      "act": "pane",
+      "do": "assistant",
+      "id": "model"
+    },
+    "label": "Model: Opus 5.5",
+    "name": "Opus 5.5",
+    "on": false
+  },
+  "notice": null,
+  "open": true,
+  "pane": null,
+  "question": {
+    "call": {
+      "act": "text",
+      "do": "assistant"
+    },
+    "hint": "Ask anything, or type / for commands",
+    "placed": 0,
+    "text": "",
+    "typing": false
+  },
+  "ready": false,
+  "send": {
+    "call": {
+      "act": "send",
+      "do": "assistant"
+    },
+    "glyph": "arrow-up",
+    "label": "Send"
+  },
+  "title": "New Chat",
+  "voice": {
+    "glyph": "mic",
+    "label": "Hold to Ask by Voice",
+    "left": null,
+    "lift": {
+      "act": "lift",
+      "do": "assistant"
+    },
+    "on": false,
+    "press": {
+      "act": "press",
+      "do": "assistant"
+    },
+    "text": null,
+    "toggle": {
+      "act": "listen",
+      "do": "assistant"
+    }
+  },
+  "willSend": null
+}

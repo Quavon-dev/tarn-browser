@@ -28,15 +28,17 @@ matching line it fails.
 
 | Path | What |
 |---|---|
-| `src/webview/` | `tarn.webview` (contract v3, `docs/mobile-plan.md` §2): `mod.rs` the component (its navigation verdicts, bursts and origins are `engine::view_policy`), `scripts.rs` the v3 script runs, site styles and zaps, `session.rs` one `NetworkSession` per profile store, ephemeral and burner ones, downloads, `filters.rs` Shield rules through `UserContentFilterStore` (groups from `shield::groups`) |
-| `src/data.rs` | `browser_core::WebsiteData` for Linux: a profile's store key (`<uuid>` or `private:<session>`); website data lives in `$XDG_DATA_HOME/tarn/webkit/<uuid>/{data,cache}` |
+| `webkit/` | The crate `tarn-webkit`: the web view (contract v3, `docs/mobile-plan.md` §2) without a UI toolkit, so more than one shell can hold it. `lib.rs` the view (its navigation verdicts, bursts and origins are `engine::view_policy`), `scripts.rs` the v3 script runs, site styles and zaps, `session.rs` one `NetworkSession` per profile store, ephemeral and burner ones, downloads, `filters.rs` Shield rules through `UserContentFilterStore` (groups from `shield::groups`) |
+| `webkit/src/data.rs` | `browser_core::WebsiteData` for Linux: a profile's store key (`<uuid>` or `private:<session>`); website data lives in `$XDG_DATA_HOME/tarn/webkit/<uuid>/{data,cache}` |
+| `webkit/src/extensions/`, `webkit/src/host.rs` | The extension runtime; what the crate needs of the shell it runs in |
+| `src/webview/`, `src/data.rs`, `src/extensions/` | `tarn.webview` as an NSH component over `tarn-webkit`, and the extension popup |
 | `src/browser.rs`, `src/snapshot.rs` | The window's state over `browser_core::{Core, tabs::Model}` and the view model the UI renders; no NSH or GTK types, host-tested |
 | `src/ui.rs`, `src/ui/panels.rs` | The NSH desktop layout |
 | `src/controls.rs` | The desktop's text styles, rows and panels over `tarn_nsh_shared::controls` (desktop density); theme and icons are `tarn_nsh_shared::{theme, icons}` (`../nsh-shared`) |
 | `src/input.rs` | The search-engine setting and history suggestions (with full-text matches); parsing is `browser_core::command` |
 | `src/browser/blocking.rs` | Warning page, Visit Anyway, paused sites, pop-up rules, site permissions and Clear site data |
 | `src/browser/{pages,site,spaces,tools,library}.rs` | Reader, page text, Find in Tabs, Shield counters, downloads; site CSS, dark mode, zaps; schedules, burner tab, routing, snapshots, space commands; copy link, QR code, Reading List; Library search |
-| `src/shortcuts.rs`, `src/memory.rs`, `src/speech.rs` | Rebindable shortcuts (`keymap.tarn::<Action>` settings, NSH keystroke text); per-tab memory and CPU from `/proc`; read aloud through `spd-say` |
+| `src/shortcuts.rs`, `src/memory.rs` | Rebindable shortcuts (`keymap.tarn::<Action>` settings, NSH keystroke text); per-tab memory and CPU from `/proc` |
 | `src/ui/{tools,library,settings}.rs` | Toasts, reader, command rows, QR code; Library search, space, memory and Reading List panels; Settings |
 | `packaging/` | `.deb`, `.rpm`, AUR `PKGBUILD`, desktop entry |
 | `scripts/` | Container build, Xvfb environment, test server, scenarios, display tests |

@@ -42,10 +42,10 @@ impl Control {
 
     pub fn glyph(self, playing: bool) -> &'static str {
         match self {
-            Control::Back => "chevron-left",
+            Control::Back => "back-15",
             Control::PlayPause if playing => "pause",
             Control::PlayPause => "play",
-            Control::Forward => "chevron-right",
+            Control::Forward => "forward-15",
         }
     }
 

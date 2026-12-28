@@ -461,7 +461,8 @@ mod windows {
             let radius = Theme::radius_row();
             let list = div().id("menu").size_full().p(px(PAD)).flex().flex_col().overflow_y_scroll().track_scroll(&level.scroll);
             let list = crate::glide::track("menu-glide", list).pill(move || div().rounded(px(radius)).bg(Theme::hover())).children(rows);
-            let panel = crate::glass::control(crate::controls::glass_surface(Theme::radius_card()), Theme::radius_card())
+            let on_glass = if Theme::floats_drawn() { crate::glass::floating } else { crate::glass::control };
+            let panel = on_glass(crate::controls::glass_surface(Theme::radius_card()), Theme::radius_card())
                 .size_full()
                 .when(Theme::liquid().is_none(), |d| d.shadow(Elevation::Floating.shadow()))
                 .text_size(px(TEXT))

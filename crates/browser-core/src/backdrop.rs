@@ -265,6 +265,47 @@ impl Scene {
         self
     }
 
+    /// The colour most of it shows: its gradients over the page. The other layers are sparse.
+    pub fn ground(&self, tokens: &Tokens) -> u32 {
+        let gradients = self.layers.iter().filter(|l| matches!(l.kind, Kind::Gradient { .. }));
+        gradients.fold(tokens.page | 0xff, |ground, layer| {
+            let colors = if layer.colors.is_empty() { &tokens.fog[..] } else { &layer.colors[..] };
+            let n = colors.len() as u32;
+            let mean = (0..4).fold(0, |out, i| out | (colors.iter().map(|c| c >> (i * 8) & 0xff).sum::<u32>() / n) << (i * 8));
+            crate::theme::over(fade(mean, layer.opacity / 100.), ground)
+        })
+    }
+
+    /// What names standing on it are written in: the theme's text while that reads on every colour
+    /// of its gradients, else the ink that reads best where it reads worst.
+    pub fn ink(&self, tokens: &Tokens) -> u32 {
+        self.ink_over(tokens, vec![tokens.page | 0xff])
+    }
+
+    /// `ink` where a phone lays the accent beneath the scene.
+    pub fn ink_on_wash(&self, tokens: &Tokens) -> u32 {
+        self.ink_over(tokens, tokens.washed())
+    }
+
+    fn ink_over(&self, tokens: &Tokens, beneath: Vec<u32>) -> u32 {
+        let grounds = self.layers.iter().filter(|l| matches!(l.kind, Kind::Gradient { .. })).fold(beneath, |below, layer| {
+            let colors = if layer.colors.is_empty() { &tokens.fog[..] } else { &layer.colors[..] };
+            colors.iter().flat_map(|c| below.iter().map(|b| crate::theme::over(fade(*c, layer.opacity / 100.), *b))).collect()
+        });
+        let worst = |c: u32| grounds.iter().map(|g| crate::theme::contrast(c, *g)).fold(f32::MAX, f32::min);
+        let own = tokens.text;
+        if worst(own) >= 4.5 {
+            own
+        } else {
+            [own, Tokens::DARK.text, Tokens::LIGHT.text].into_iter().max_by(|a, b| worst(*a).total_cmp(&worst(*b))).unwrap_or(own)
+        }
+    }
+
+    /// Every colour drawn in it; what shows lies between these and the page.
+    pub fn colours(&self, tokens: &Tokens) -> Vec<u32> {
+        self.layers.iter().flat_map(|l| if l.colors.is_empty() { &tokens.fog[..] } else { &l.colors[..] }).copied().collect()
+    }
+
     pub fn reacts(&self) -> bool {
         self.layers.iter().any(Layer::reacts)
     }
@@ -282,6 +323,12 @@ impl Scene {
     /// Whether frames change over time, so shells keep redrawing.
     pub fn moves(&self) -> bool {
         self.reacts() || self.layers.iter().any(|l| l.speed > 0.)
+    }
+
+    /// Whether it is a picture of its own size standing in one place, for the room the page leaves
+    /// free; any other scene fills what it is given.
+    pub fn stands(&self) -> bool {
+        self.layers.iter().all(|l| matches!(&l.kind, Kind::Sprite(s) if s.motion == Motion::Still))
     }
 
     /// How often shells redraw a moving scene: glyphs keep today's fog frame rate.
@@ -332,7 +379,7 @@ fn fade_paint(paint: Paint, k: f32) -> Paint {
     }
 }
 
-fn dim(prim: Prim, k: f32) -> Prim {
+pub fn dim(prim: Prim, k: f32) -> Prim {
     match prim {
         Prim::Rect { rect, radius, paint } => Prim::Rect { rect, radius, paint: fade_paint(paint, k) },
         Prim::Circle { center, radius, paint } => Prim::Circle { center, radius, paint: fade_paint(paint, k) },
@@ -1408,6 +1455,43 @@ mod tests {
             "a pointer out of reach changes nothing"
         );
         assert_ne!(run(&mut Stage::new(calm.scene().clone()), SIZE, 24, &Input::default()), run(&mut poked, SIZE, 24, &near));
+    }
+
+    #[test]
+    fn names_read_on_a_backdrop_of_the_other_scheme() {
+        let gradient = |colors: &[u32]| {
+            let mut layer = Layer::new(Kind::named("gradient").unwrap());
+            layer.colors = colors.to_vec();
+            Scene { layers: vec![layer] }
+        };
+        let night = gradient(&[0x06070cff, 0x06070cff]);
+        assert_eq!((night.ground(&Tokens::LIGHT), night.ink(&Tokens::LIGHT)), (0x06070cff, Tokens::DARK.text));
+        assert_eq!(gradient(&[0xffffffff]).ink(&Tokens::DARK), Tokens::LIGHT.text);
+        assert_eq!(gradient(&[0x000000ff, 0x767676ff]).ink(&Tokens::LIGHT), Tokens::DARK.text, "on its lightest part too");
+        assert_eq!(Scene::default().ink(&Tokens::LIGHT), Tokens::LIGHT.text, "over the page the theme's own text stays");
+        let grey = Tokens { text: 0x808080ff, ..Tokens::LIGHT };
+        assert_eq!(gradient(&[0x000000ff, 0xffffffff]).ink(&grey), grey.text, "no colour reads well, and the theme's own reads best");
+    }
+
+    #[test]
+    fn names_read_on_the_accent_beneath_a_backdrop() {
+        use crate::theme::{BUILT_IN, RETIRED, Source, parse};
+        for (id, css) in BUILT_IN.iter().chain(&RETIRED) {
+            let tokens = parse(css, Source::BuiltIn).unwrap().tokens;
+            for accent in std::iter::once(tokens.accent).chain(crate::prefs::ACCENTS.map(|(_, c)| c << 8 | 0xff)) {
+                assert_eq!(Scene::default().ink_on_wash(&Tokens { accent, ..tokens }), tokens.text, "{id}: {accent:08x}");
+            }
+        }
+        let grey = Tokens { text: 0x6b7178ff, ..Tokens::LIGHT };
+        assert_eq!(Scene::default().ink_on_wash(&grey), Tokens::LIGHT.text);
+        let mut veil = Layer::new(Kind::named("gradient").unwrap());
+        let mut veil = |alpha: u32| {
+            veil.colors = vec![0xffffff00 | alpha];
+            Scene { layers: vec![veil.clone()] }
+        };
+        let grey = Tokens { text: 0x5f656cff, accent: 0x000000ff, ..Tokens::LIGHT };
+        assert_eq!((veil(0x40).ink(&grey), veil(0x40).ink_on_wash(&grey)), (grey.text, Tokens::LIGHT.text), "the accent shines through");
+        assert_eq!(veil(0xff).ink_on_wash(&grey), grey.text, "an opaque one hides it");
     }
 
     #[test]

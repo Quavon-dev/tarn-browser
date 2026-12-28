@@ -6,10 +6,12 @@ package dev.tarn.android;
 import android.content.Context;
 import android.util.Log;
 import android.webkit.CookieManager;
+import android.webkit.WebStorage;
 import android.webkit.WebView;
 
 import androidx.webkit.Profile;
 import androidx.webkit.ProfileStore;
+import androidx.webkit.WebStorageCompat;
 import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
 
@@ -38,6 +40,8 @@ final class Stores {
     private static final String BURNER_PROFILE = "tarn-burner-";
     private static final Map<String, Integer> USERS = new HashMap<>();
     private static final Set<String> RELEASED = new java.util.HashSet<>();
+    /** Stores emptied since launch whose folder goes at the next one, unless they are used again. */
+    private static final Set<String> EMPTIED = new java.util.HashSet<>();
 
     private Stores() {}
 
@@ -69,7 +73,9 @@ final class Stores {
     }
 
     static void attach(WebView view, String name) {
+        TarnApp.prepareEngine();
         if (name.isEmpty()) return;
+        keep(name);
         ProfileStore.getInstance().getOrCreateProfile(name).getServiceWorkerController()
                 .setServiceWorkerClient(TarnApp.SERVICE_WORKERS);
         WebViewCompat.setProfile(view, name);
@@ -79,7 +85,7 @@ final class Stores {
     static void detach(String name) {
         if (name.isEmpty()) return;
         USERS.computeIfPresent(name, (k, n) -> n > 1 ? n - 1 : null);
-        if (!USERS.containsKey(name) && RELEASED.remove(name)) delete(name);
+        if (!USERS.containsKey(name) && RELEASED.remove(name)) discard(name);
     }
 
     static void release(Context context, String session) {
@@ -87,23 +93,39 @@ final class Stores {
         for (String name : new String[] {EPHEMERAL_PROFILE + session, BURNER_PROFILE + session}) {
             if (USERS.containsKey(name)) {
                 RELEASED.add(name);
-            } else if (ProfileStore.getInstance().getProfile(name) != null) {
-                delete(name);
+            } else if (exists(name)) {
+                discard(name);
             }
         }
     }
 
+    private static void discard(String name) {
+        if (!delete(name)) empty(name);
+    }
+
     static CookieManager cookies(String name) {
         if (name.isEmpty()) return CookieManager.getInstance();
-        Profile profile = ProfileStore.getInstance().getProfile(name);
-        return profile == null ? null : profile.getCookieManager();
+        return exists(name) ? ProfileStore.getInstance().getOrCreateProfile(name).getCookieManager() : null;
+    }
+
+    /** {@code getProfile} throws for a profile that does not exist, where it should answer null. */
+    private static boolean exists(String name) {
+        return ProfileStore.getInstance().getAllProfileNames().contains(name);
+    }
+
+    static WebStorage storage(String name) {
+        return name.isEmpty() ? WebStorage.getInstance() : ProfileStore.getInstance().getOrCreateProfile(name).getWebStorage();
     }
 
     /** Whether the store is gone or its deletion is saved for the next launch. */
     static boolean wipe(Context context, String uuid) {
         if (context == null || uuid == null || !UUID.matcher(uuid).matches() || !multiProfile()) return false;
         String name = PROFILE + uuid;
-        if (!USERS.containsKey(name) && delete(name)) return true;
+        TarnWebView.dropParked();
+        boolean used = USERS.containsKey(name);
+        if (!used && delete(name)) return true;
+        boolean emptied = empty(name);
+        if (used && emptied) return false;
         try {
             Set<String> pending = pending(pendingFile(context));
             pending.add(name);
@@ -112,14 +134,45 @@ final class Stores {
             Log.e(TAG, "pending store wipe not saved", e);
             return false;
         }
-        Hooks.log("store wipe deferred to the next launch " + name);
+        if (emptied) EMPTIED.add(name);
+        Hooks.log("store folder deleted at the next launch " + name);
         return true;
+    }
+
+    /** WebView deletes no profile it has loaded, so what websites stored goes from it here; false where some of it waits for the next launch. */
+    private static boolean empty(String name) {
+        if (!exists(name)) return true;
+        Profile profile = ProfileStore.getInstance().getOrCreateProfile(name);
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DELETE_BROWSING_DATA)) {
+            WebStorageCompat.deleteBrowsingData(profile.getWebStorage(), () -> Hooks.log("store emptied " + name));
+            return true;
+        }
+        profile.getCookieManager().removeAllCookies(null);
+        profile.getCookieManager().flush();
+        profile.getWebStorage().deleteAllData();
+        return false;
+    }
+
+    /** An emptied store in use again keeps what it is given from now on. */
+    private static void keep(String name) {
+        if (!EMPTIED.contains(name)) return;
+        try {
+            Set<String> pending = pending(pendingFile(Host.app));
+            pending.remove(name);
+            savePending(pendingFile(Host.app), pending);
+            EMPTIED.remove(name);
+        } catch (IOException e) {
+            Log.e(TAG, "store in use again stays listed for deletion", e);
+        }
     }
 
     static int importCookies(String store, String[] urls, String[] values) {
         String name = profileName(store);
         if (name == null || urls.length != values.length) return 0;
-        if (!name.isEmpty()) ProfileStore.getInstance().getOrCreateProfile(name);
+        if (!name.isEmpty()) {
+            keep(name);
+            ProfileStore.getInstance().getOrCreateProfile(name);
+        }
         CookieManager manager = cookies(name);
         if (manager == null) return 0;
         for (int i = 0; i < urls.length; i++) manager.setCookie(urls[i], values[i]);

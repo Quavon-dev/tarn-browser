@@ -178,7 +178,8 @@ Linux, iOS and Android.
   pill-shaped controls and Settings in six short tabs. The previous blue look stays as the Lake
   themes.
 - **Glass or Solid:** Settings › Appearance › Style › Glass turns the controls to glass, the
-  system's Liquid Glass on macOS 26 and iOS 26 and a glass Tarn draws elsewhere. Glass is the
+  system's Liquid Glass on macOS 26 and iOS 26 and a glass Tarn draws elsewhere. On macOS 26 the
+  sidebar, address field and search float over the page, whose edge continues beneath them. Glass is the
   default on macOS 26 and iOS 26 until you pick a style; Solid is the default elsewhere.
 - **A short first run:** five scenes bring your bookmarks, history and sign-ins over from your
   previous browser (read only once you press Continue), pick a look, show Shield at work on a
@@ -190,8 +191,9 @@ Linux, iOS and Android.
 ### iPhone, iPad and Android
 
 - **Gestures layout,** the default for a new install: one bar at the bottom, the page on the rest of
-  the screen, swipes between tabs and a deck of tab cards. Touch and, on tablets, a Mac layout with
-  the desktop sidebar remain in Settings › Appearance › Layout.
+  the screen, swipes between tabs and an overview of them all. On an iPhone it floats over the page as Liquid
+  Glass in your theme's colours. On tablets a Mac layout with the desktop sidebar, and on iPhone and iPad
+  Touch, are in Settings › Appearance › Layout.
 - **Pull to reload** in every layout, haptics you can turn off, and a page menu that starts with the
   site and its Shield level.
 - The same Shield levels, Shield card, profiles, private spaces, themes and encrypted sync as on
@@ -332,8 +334,8 @@ Full list, tab and address-field behaviour, and search shortcuts: [docs/shortcut
 
 ## How it's built
 
-GPUI draws the macOS and Windows interface and [Native Shell](https://nsh.dev/) the Linux, iOS and
-Android apps; pages render in each platform's own engine. State, decisions and policy live once in
+GPUI draws the macOS and Windows interface, [Native Shell](https://nsh.dev/) the Linux and iOS apps and
+Jetpack Compose the Android app; pages render in each platform's own engine. State, decisions and policy live once in
 shared Rust crates, so Shield levels, page isolation and private-session cleanup hold the same on
 all five. Architecture: [docs/architecture.md](docs/architecture.md) · contract:
 [docs/shared-core.md](docs/shared-core.md) · features some clients still lack:

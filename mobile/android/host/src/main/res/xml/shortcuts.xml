@@ -7,7 +7,7 @@
         android:shortcutLongLabel="@string/private_window">
         <intent
             android:action="de.quavon.tarn.WINDOW"
-            android:targetPackage="de.quavon.tarn"
+            android:targetPackage="@string/application_id"
             android:targetClass="dev.tarn.android.BrowserActivity">
             <extra android:name="mode" android:value="--private-window" />
         </intent>
@@ -19,7 +19,7 @@
         android:shortcutLongLabel="@string/burner_window">
         <intent
             android:action="de.quavon.tarn.WINDOW"
-            android:targetPackage="de.quavon.tarn"
+            android:targetPackage="@string/application_id"
             android:targetClass="dev.tarn.android.BrowserActivity">
             <extra android:name="mode" android:value="--burner-window" />
         </intent>

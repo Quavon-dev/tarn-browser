@@ -53,6 +53,19 @@ impl Browser {
         }
     }
 
+    /// The macOS bundle identifier of the app, whose installed icon stands for it.
+    pub fn mac_bundle(self) -> &'static str {
+        match self {
+            Browser::Chrome => "com.google.Chrome",
+            Browser::Edge => "com.microsoft.edgemac",
+            Browser::Brave => "com.brave.Browser",
+            Browser::Arc => "company.thebrowser.Browser",
+            Browser::Dia => "company.thebrowser.dia",
+            Browser::Chromium => "org.chromium.Chromium",
+            Browser::Firefox => "org.mozilla.firefox",
+        }
+    }
+
     /// Where the browser keeps its profiles, relative to the home folder.
     #[cfg(target_os = "macos")]
     fn profiles_dirs(self) -> &'static [&'static str] {

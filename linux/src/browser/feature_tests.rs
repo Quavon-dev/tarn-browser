@@ -1498,6 +1498,13 @@ fn summarise_in_a_peek_reads_its_page_only_on_the_click_and_only_while_it_is_off
     visit(&mut b, key, "https://a.test/");
     b.on_event(key, "peek", &json!({ "url": "https://b.test/page", "link": true }));
     b.on_peek_event("committed", &json!({ "url": "https://b.test/page", "title": "B" }));
+    b.on_peek_event("blocked", &json!({ "url": "", "reason": "popup_limit", "popup": true }));
+    assert_eq!(b.notice.take(), Some(Notice::Message(engine::nav_policy::popup_blocked_notice(None))), "a peek's refused pop-up says so");
+    b.on_peek_event("blocked", &json!({ "url": "http://192.168.1.2/", "reason": "local_network" }));
+    assert_eq!(b.notice.take(), Some(Notice::Message(engine::nav_policy::LOCAL_NETWORK_BLOCKED.into())), "and so does a refused address");
+    b.notice = Some(Notice::External { url: "mailto:a@b.test".into(), origin: None });
+    b.on_peek_event("blocked", &json!({ "url": "", "reason": "popup_limit", "popup": true }));
+    assert!(matches!(b.notice.take(), Some(Notice::External { .. })), "a waiting question stays");
     let offered = |b: &Browser| crate::snapshot::snapshot(b, true).link_peek.is_some_and(|p| p.summary);
     let profile = b.model.profile().unwrap().1;
     b.core.disk.set_profile_ai(profile, true).unwrap();
@@ -2519,11 +2526,11 @@ fn the_empty_command_bar_lists_sections_and_a_private_space_no_recent_or_frequen
     let history = [store::HistoryEntry { url: "https://c.test/".into(), title: "C".into(), visited_at: 0, visits: 3, typed: 0 }];
     let heads = |b: &Browser, state: &State| b.palette_sections(state, |_| true, &history).into_iter().map(|(s, _)| s).collect::<Vec<_>>();
     let shown = heads(&b, &State::default());
-    assert!(shown.contains(&Section::RecentTabs) && shown.contains(&Section::Frequent) && shown.contains(&Section::QuickActions), "{shown:?}");
+    assert!(shown.contains(&Section::SwitchTo) && shown.contains(&Section::Frequent) && shown.contains(&Section::QuickActions), "{shown:?}");
     b.private_space();
     assert!(b.model.private());
     let shown = heads(&b, &State { private: true, ..State::default() });
-    assert!(!shown.contains(&Section::RecentTabs) && !shown.contains(&Section::Frequent), "{shown:?}");
+    assert!(!shown.contains(&Section::SwitchTo) && !shown.contains(&Section::Frequent), "{shown:?}");
 }
 
 #[test]
@@ -2540,16 +2547,19 @@ fn an_address_tarn_does_not_open_is_refused_without_a_notice_or_a_load() {
 
 #[test]
 fn a_certificate_error_shows_the_certificate_and_go_back_keeps_the_page() {
+    use browser_core::cert_error::Step;
     let (_dir, mut b) = browser();
     let key = b.model.active.unwrap();
     visit(&mut b, key, "https://news.test/");
     let url = "https://192.168.1.2:8006/";
     b.on_event(key, "certificate_error", &json!({ "url": url, "problem": "untrusted", "chain": ["AQID", "not base64 !"] }));
     let cert = crate::snapshot::snapshot(&b, true).cert.expect("the error page covers the tab");
-    assert_eq!((cert.error.url.as_str(), cert.error.chain[0].as_slice(), cert.viewer), (url, &[1u8, 2, 3][..], false));
+    assert_eq!((cert.error.url.as_str(), cert.error.chain[0].as_slice(), cert.step), (url, &[1u8, 2, 3][..], Step::Summary));
     assert!(!b.pages[&key].loading);
-    b.toggle_cert_viewer();
-    assert!(b.pages[&key].cert.as_ref().unwrap().viewer, "Show Certificate opens the viewer");
+    b.set_cert_step(Step::Details);
+    assert_eq!(b.pages[&key].cert.as_ref().unwrap().step, Step::Details, "Details lists the certificate");
+    b.set_cert_step(Step::Confirm);
+    assert_eq!(b.pages[&key].cert.as_ref().unwrap().step, Step::Details, "Linux offers no way through");
     b.leave_blocked();
     assert!(b.pages[&key].cert.is_none());
     assert_eq!(b.pages[&key].url, "https://news.test/", "Go Back keeps the page the tab had");

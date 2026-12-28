@@ -292,6 +292,8 @@ struct Installed {
     side_panel: Option<String>,
     panel_enabled: bool,
     panel_on_click: bool,
+    /// When a click on its button had to start its background, which only then says what a click does.
+    woken_by_click: Option<Instant>,
     bootstrap: String,
     /// The package's script files, read once for `executeScript`'s `func` check.
     script_text: std::cell::OnceCell<String>,
@@ -525,6 +527,7 @@ impl Router {
                 side_panel: m.side_panel.clone(),
                 panel_enabled: true,
                 panel_on_click: false,
+                woken_by_click: None,
                 bootstrap: package.scripts.bootstrap.clone(),
                 script_text: std::cell::OnceCell::new(),
             },
@@ -659,6 +662,10 @@ impl Router {
         }
         if installed.popup.is_some() || !installed.background {
             return Vec::new();
+        }
+        let woken = self.pages.get(&(install_id.to_owned(), PageKind::Background)).is_none_or(|p| !p.ready);
+        if let Some(installed) = self.installs.get_mut(install_id) {
+            installed.woken_by_click = woken.then_some(env.now);
         }
         let info = self.tab_json(install_id, tab, env);
         self.deliver_to_page(install_id, PageKind::Background, json!({"event": "action.onClicked", "tab": info}).to_string(), env.now)

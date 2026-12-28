@@ -46,9 +46,9 @@ fn the_phone_shell_opens_tabs_spaces_and_settings() {
     app.wait_for("Tap to skip").unwrap();
     app.back().unwrap();
     app.wait_for_gone("Tap to skip", WAIT).expect("Back during the intro ends the intro");
-    app.wait_for("label:Get started").expect("and leaves setup open");
+    app.wait_for("label:Get Started").expect("and leaves setup open");
     assert!(app.press("label:Menu").is_err(), "the tour covers the whole screen, bars included");
-    app.press("label:Get started").unwrap();
+    app.press("label:Get Started").unwrap();
     app.wait_for("label:Skip").unwrap();
     app.press("label:5 of 5").unwrap();
     app.press("label:Set up every detail ›").unwrap();

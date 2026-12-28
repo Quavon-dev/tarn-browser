@@ -159,16 +159,17 @@ fn removed() -> std::sync::MutexGuard<'static, Vec<(String, bool)>> {
 
 /// Deletes the folder WebKit keeps for the store; `store_removed` has the answer. WebKit refuses
 /// while a web view still uses the store, and a store with a download stays.
-pub fn remove_store(uuid: &str) {
-    if crate::transfers::uses(uuid) {
-        return removed().push((uuid.to_owned(), false));
-    }
-    let id = NSUUID::from_string(&NSString::from_str(uuid));
-    let (Some(mtm), Some(id)) = (MainThreadMarker::new(), id) else { return removed().push((uuid.to_owned(), false)) };
-    let uuid = uuid.to_owned();
-    let done = RcBlock::new(move |error: *mut NSError| removed().push((uuid.clone(), error.is_null())));
-    // SAFETY: main thread (marker); `id` is a valid UUID and WebKit copies the block.
-    unsafe { WKWebsiteDataStore::removeDataStoreForIdentifier_completionHandler(&id, &done, mtm) };
+pub fn remove_store(uuid: String) {
+    let block = RcBlock::new(move || {
+        let id = NSUUID::from_string(&NSString::from_str(&uuid)).filter(|_| !crate::transfers::uses(&uuid));
+        let (Some(mtm), Some(id)) = (MainThreadMarker::new(), id) else { return removed().push((uuid.clone(), false)) };
+        let uuid = uuid.clone();
+        let done = RcBlock::new(move |error: *mut NSError| removed().push((uuid.clone(), error.is_null())));
+        // SAFETY: main thread (marker); `id` is a valid UUID and WebKit copies the block.
+        unsafe { WKWebsiteDataStore::removeDataStoreForIdentifier_completionHandler(&id, &done, mtm) };
+    });
+    // SAFETY: the main queue runs the block on the main thread; it captures only an owned string.
+    unsafe { NSOperationQueue::mainQueue().addOperationWithBlock(&block) };
 }
 
 /// `None` while the removal runs, then whether the store is gone, once.

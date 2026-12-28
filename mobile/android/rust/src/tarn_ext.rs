@@ -10,7 +10,6 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock, RwLockReadGuard};
 
 use engine::content_rules::{self, Request, RuleList, Verdict};
@@ -42,7 +41,6 @@ type Lists = HashMap<String, Vec<RuleList>>;
 static NAMES: RwLock<Option<HashMap<String, Vec<String>>>> = RwLock::new(None);
 static RULES: RwLock<Option<Lists>> = RwLock::new(None);
 static RESOURCES: RwLock<Option<HashMap<String, Resources>>> = RwLock::new(None);
-static WORLDS_SUPPORTED: AtomicBool = AtomicBool::new(false);
 /// The parsed rules of extension pages that may reach servers, by their JSON.
 static PAGE_RULES: RwLock<Option<HashMap<String, Arc<RuleList>>>> = RwLock::new(None);
 const PAGE_RULES_KEPT: usize = 16;
@@ -115,11 +113,7 @@ pub fn subframe_scripts(sources: &[String]) -> Vec<String> {
 }
 
 pub fn worlds_supported() -> bool {
-    WORLDS_SUPPORTED.load(Ordering::Relaxed)
-}
-
-pub(crate) fn set_worlds_supported(supported: bool) {
-    WORLDS_SUPPORTED.store(supported, Ordering::Relaxed);
+    crate::host::worlds_supported()
 }
 
 pub(crate) fn world_names(store_id: &str) -> Vec<String> {
@@ -270,7 +264,7 @@ fn page_verdict(store_id: &str, url: &str, top: Option<&str>, kind: i32, level: 
 /// (`rules`, `servers::Servers::rules`) in place of the built-in list of `level`; every request
 /// is refused while they do not parse.
 pub fn page_verdict_with(rules: Option<&str>, url: &str, kind: i32, level: i32) -> i32 {
-    let Some(json) = rules else { return policy::verdict(url, None, kind, level) };
+    let Some(json) = rules else { return policy::verdict(url, None, kind, level, true) };
     let found = read(&PAGE_RULES).as_ref().and_then(|t| t.get(json).cloned());
     let list = found.or_else(|| {
         let list = Arc::new(RuleList::parse(json).ok()?);
@@ -282,7 +276,7 @@ pub fn page_verdict_with(rules: Option<&str>, url: &str, kind: i32, level: i32) 
         table.insert(json.to_owned(), list.clone());
         Some(list)
     });
-    list.map_or(policy::VERDICT_BLOCK, |list| policy::verdict_with(&list, url, None, kind))
+    list.map_or(policy::VERDICT_BLOCK, |list| policy::verdict_with(&list, url, None, kind, true))
 }
 
 /// `store_id`'s `tarn-extension://` resource at `url`; 404 without a handler. WebView parses the

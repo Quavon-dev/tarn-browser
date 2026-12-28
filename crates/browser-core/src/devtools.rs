@@ -29,6 +29,14 @@ pub fn inspectable(developer: bool, dev_profile: bool, local_pages: bool, privat
         && (developer || dev_profile || (local_pages && !private && top.is_some_and(|u| matches!(u.scheme(), "http" | "https") && loopback(u))))
 }
 
+pub const PRIVATE: &str = "The inspector is not available in private windows";
+
+/// Whether the shell offers the inspector on a tab where `inspectable` allows the developer tools:
+/// not WebKit's on a private page, as it saves outside the private session.
+pub fn offers_inspector(inspectable: bool, webkit: bool, private: bool) -> bool {
+    inspectable && !(webkit && private)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -70,6 +78,14 @@ mod tests {
     fn never_in_a_private_space_or_at_lockdown() {
         assert!(!local("http://localhost/", true, ShieldLevel::Standard));
         assert!(!local("http://localhost/", false, ShieldLevel::Lockdown));
+    }
+
+    #[test]
+    fn webkits_inspector_is_never_offered_on_a_private_page() {
+        assert!(!offers_inspector(true, true, true));
+        assert!(offers_inspector(true, true, false));
+        assert!(offers_inspector(true, false, true), "Chromium's");
+        assert!(!offers_inspector(false, false, false));
     }
 
     #[test]

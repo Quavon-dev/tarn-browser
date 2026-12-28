@@ -1,0 +1,152 @@
+{
+  "at": 3,
+  "back": {
+    "call": {
+      "act": "back",
+      "do": "setup"
+    },
+    "label": "Back"
+  },
+  "card": null,
+  "colour": null,
+  "count": 7,
+  "groups": [
+    {
+      "rows": [
+        {
+          "call": {
+            "act": "pick",
+            "do": "setup",
+            "ix": 0
+          },
+          "chosen": false,
+          "label": "DuckDuckGo",
+          "logo": {
+            "brand": "duckduckgo",
+            "color": "#de5833ff",
+            "icon": "letter:D:#bf5af2ff:#f4f9fdff",
+            "letter": "D"
+          },
+          "note": ""
+        },
+        {
+          "call": {
+            "act": "pick",
+            "do": "setup",
+            "ix": 1
+          },
+          "chosen": true,
+          "label": "Startpage",
+          "logo": {
+            "brand": "startpage",
+            "color": "#6573ffff",
+            "icon": "letter:S:#8e8e93ff:#f4f9fdff",
+            "letter": "S"
+          },
+          "note": ""
+        },
+        {
+          "call": {
+            "act": "pick",
+            "do": "setup",
+            "ix": 2
+          },
+          "chosen": false,
+          "label": "Brave Search",
+          "logo": {
+            "brand": "brave",
+            "color": "#fb542bff",
+            "icon": "letter:S:#30d158ff:#0f1b28ff",
+            "letter": "B"
+          },
+          "note": ""
+        },
+        {
+          "call": {
+            "act": "pick",
+            "do": "setup",
+            "ix": 3
+          },
+          "chosen": false,
+          "label": "Ecosia",
+          "logo": {
+            "brand": "ecosia",
+            "color": "#36a852ff",
+            "icon": "letter:E:#30d158ff:#0f1b28ff",
+            "letter": "E"
+          },
+          "note": ""
+        },
+        {
+          "call": {
+            "act": "pick",
+            "do": "setup",
+            "ix": 4
+          },
+          "chosen": false,
+          "label": "Google",
+          "logo": {
+            "brand": "google",
+            "color": "#4285f4ff",
+            "icon": "letter:G:#ff9f0aff:#0f1b28ff",
+            "letter": "G"
+          },
+          "note": ""
+        },
+        {
+          "call": {
+            "act": "pick",
+            "do": "setup",
+            "ix": 5
+          },
+          "chosen": false,
+          "label": "Bing",
+          "logo": {
+            "brand": null,
+            "color": "#008373ff",
+            "icon": "letter:B:#40c8e0ff:#0f1b28ff",
+            "letter": "B"
+          },
+          "note": ""
+        }
+      ],
+      "style": "choice",
+      "title": ""
+    }
+  ],
+  "id": "search",
+  "next": {
+    "label": "Up next",
+    "note": "Each switch starts as Tarn comes and stays a switch in Settings.",
+    "title": "What may Tarn do?"
+  },
+  "note": "What the address field searches with. Tarn sends nothing until you search.",
+  "preview": "Nothing is sent until you search",
+  "primary": {
+    "call": {
+      "act": "next",
+      "do": "setup"
+    },
+    "label": "Continue"
+  },
+  "progress": "Step 4 of 7",
+  "skip": {
+    "call": {
+      "act": "skip",
+      "do": "setup"
+    },
+    "label": "Skip"
+  },
+  "stage": {
+    "kind": "search",
+    "logo": {
+      "brand": "startpage",
+      "color": "#6573ffff",
+      "icon": "letter:S:#8e8e93ff:#f4f9fdff",
+      "letter": "S"
+    },
+    "text": "Search with Startpage"
+  },
+  "thickness": null,
+  "title": "Search with"
+}

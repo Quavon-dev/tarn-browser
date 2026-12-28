@@ -49,20 +49,19 @@ impl LoadGate {
         }
     }
 
-    #[cfg(any(windows, feature = "chromium"))]
     pub(crate) fn waiting(&self) -> bool {
         matches!(*self.0.borrow(), State::Waiting(_))
     }
 
     pub(crate) fn settle(&self, result: Result<(), String>) {
-        let state = match &result {
+        let state = match result {
             Ok(()) => State::Ready,
-            Err(error) => State::Failed(error.clone()),
+            Err(error) => State::Failed(error),
         };
         let previous = std::mem::replace(&mut *self.0.borrow_mut(), state);
         if let State::Waiting(jobs) = previous {
             for job in jobs {
-                job(result.as_ref().map(|_| ()).map_err(String::as_str));
+                self.then(job);
             }
         }
     }
@@ -80,21 +79,45 @@ pub(crate) fn filter_lists() -> LoadGate {
 }
 
 /// What Chromium views also wait for: the matcher built from the same lists.
-#[cfg(any(windows, feature = "chromium"))]
 pub(crate) fn filter_matcher() -> LoadGate {
     FILTER_MATCHER.with(LoadGate::clone)
 }
 
-/// Holds the loads of every web view until `release_filter_lists` (WebKit) and
-/// `release_filter_matcher` (Chromium), so the first pages of a start are not loaded without the
-/// filter lists the user has.
-pub fn hold_for_filter_lists() {
-    FILTER_LISTS.with(LoadGate::hold);
-    FILTER_MATCHER.with(LoadGate::hold);
+/// Keeps WebKit's loads waiting for the filter lists; they go on once the last clone is dropped,
+/// so a list that fails or is never answered for cannot hold them for ever.
+#[derive(Clone)]
+pub struct FilterHold {
+    _held: Rc<Held>,
 }
 
-pub fn release_filter_lists() {
-    FILTER_LISTS.with(|gate| gate.settle(Ok(())));
+struct Held;
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        if let Ok(gate) = FILTER_LISTS.try_with(LoadGate::clone) {
+            gate.settle(Ok(()));
+        }
+    }
+}
+
+/// Holds the loads of every web view until the returned hold is dropped (WebKit) and until
+/// `release_filter_matcher` (Chromium), so the first pages of a start are not loaded without the
+/// filter lists the user has.
+#[must_use = "WebKit's loads go on when it is dropped"]
+pub fn hold_for_filter_lists() -> FilterHold {
+    FILTER_LISTS.with(LoadGate::hold);
+    FILTER_MATCHER.with(LoadGate::hold);
+    FilterHold { _held: Rc::new(Held) }
+}
+
+/// Whether WebKit's pages still wait for the filter lists.
+pub fn filter_lists_held() -> bool {
+    FILTER_LISTS.with(LoadGate::waiting)
+}
+
+/// Whether Chromium's pages still wait for the matcher.
+pub fn filter_matcher_held() -> bool {
+    filter_matcher().waiting()
 }
 
 pub fn release_filter_matcher() {
@@ -132,12 +155,18 @@ mod tests {
         let count = seen.clone();
         super::filter_lists().then(move |_| count.set(count.get() + 1));
         assert_eq!(seen.get(), 1, "open until held");
-        super::hold_for_filter_lists();
+        let hold = super::hold_for_filter_lists();
+        assert!(super::filter_matcher_held());
         let count = seen.clone();
         super::filter_lists().then(move |_| count.set(count.get() + 1));
-        assert_eq!(seen.get(), 1);
-        super::release_filter_lists();
+        let another = hold.clone();
+        drop(hold);
+        assert_eq!(seen.get(), 1, "one list is still missing");
+        drop(another);
         assert_eq!(seen.get(), 2);
+        assert!(super::filter_matcher_held(), "the matcher is released on its own");
+        super::release_filter_matcher();
+        assert!(!super::filter_matcher_held());
     }
 
     #[test]

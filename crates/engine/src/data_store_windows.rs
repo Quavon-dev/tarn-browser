@@ -16,7 +16,7 @@ use std::time::Duration;
 use cef::*;
 use shield::ShieldLevel;
 
-use crate::chromium::{jar, runtime};
+use crate::chromium::{jar, runtime, shared};
 
 use crate::Event;
 use crate::extensions::{Enabled, Extension};
@@ -266,7 +266,7 @@ impl DataStore {
         Vec::new()
     }
 
-    pub fn open_extension_popup(&self, _extension: &Extension) {}
+    pub fn open_extension_popup(&self, _extension: &Extension, _at: Option<(f64, f64)>) {}
 
     pub fn open_extension_options(&self, _extension: &Extension) {}
 
@@ -358,15 +358,15 @@ impl DataStore {
     }
 
     pub fn clear_cache(&self) {
-        with_live(&self.key, |context| context.clear_http_cache(Some(&mut runtime::ignored())));
+        with_live(&self.key, |context| context.clear_http_cache(Some(&mut shared::ignored())));
     }
 
     /// Forgets the certificates Chromium was told to continue past, so a removed exception asks again.
     pub fn clear_cert_decisions(&self) {
         with_live(&self.key, |context| {
             context.clear_certificate_exceptions(None);
-            context.close_all_connections(Some(&mut runtime::ignored()));
-            crate::chromium::view::forget_continued(&self.key);
+            context.close_all_connections(Some(&mut shared::ignored()));
+            crate::chromium::shared::forget_continued(&self.key);
         });
     }
 
@@ -381,7 +381,7 @@ impl DataStore {
             if let Some(cookies) = context.cookie_manager(None) {
                 cookies.visit_all_cookies(Some(&mut SiteCookies::new(host, counted)));
             }
-            context.clear_http_cache(Some(&mut runtime::ignored()));
+            context.clear_http_cache(Some(&mut shared::ignored()));
         });
         // shortcut: the visit has no completion callback, so the count is read once it has had
         // time to run; upgrade when the shell needs an exact number.
@@ -432,10 +432,10 @@ fn empty(context: RequestContext) {
     if let Some(cookies) = context.cookie_manager(None) {
         cookies.delete_cookies(None, None, None);
     }
-    context.clear_http_cache(Some(&mut runtime::ignored()));
-    context.clear_http_auth_credentials(Some(&mut runtime::ignored()));
+    context.clear_http_cache(Some(&mut shared::ignored()));
+    context.clear_http_auth_credentials(Some(&mut shared::ignored()));
     context.clear_certificate_exceptions(None);
-    context.close_all_connections(Some(&mut runtime::ignored()));
+    context.close_all_connections(Some(&mut shared::ignored()));
 }
 
 /// An answer given once: with the value, or with its default when it is dropped unanswered.
@@ -498,7 +498,7 @@ wrap_cookie_visitor! {
             if let (Some(cookie), Some(delete)) = (cookie, delete_cookie) {
                 let domain = cookie.domain.to_string();
                 let domain = domain.trim_start_matches('.');
-                if crate::page::site_matches(&self.host, domain) || crate::page::site_matches(domain, &self.host) {
+                if crate::view_policy::site_matches(&self.host, domain) || crate::view_policy::site_matches(domain, &self.host) {
                     *delete = 1;
                     self.counted.fetch_add(1, Ordering::Relaxed);
                 }

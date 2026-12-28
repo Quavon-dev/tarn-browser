@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use browser_core::theme::{Behind, DrawnGlass};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
 use browser_core::theme::{GlassInk, GlassPopup};
@@ -11,18 +11,46 @@ use gpui::{
     WindowId, div, linear_color_stop, linear_gradient, px,
 };
 
-use crate::theme::Theme;
+use crate::theme::{Secure, Theme};
 
-fn glass_backing(radius: f32, tint: Option<Rgba>, fallback: Rgba) -> impl IntoElement {
-    gpui::canvas(|_, _, _| {}, move |bounds, _, window, _| window.paint_glass(bounds, px(radius), tint, Theme::is_light(), Theme::liquid_clear(), fallback))
-        .absolute()
-        .inset_0()
+thread_local! {
+    static OVER_PAGE: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Builds `f`, such as the toolbar or a banner, with its glass and its panels over the page while `on`.
+pub fn over_page_layer<R>(on: bool, f: impl FnOnce() -> R) -> R {
+    let before = OVER_PAGE.replace(on);
+    let built = f();
+    OVER_PAGE.set(before);
+    built
+}
+
+/// The system's glass, with `veil` over it: that glass takes on the page's brightness and drops its
+/// tint in a window that is not in front, so the veil hides as much of the page as its labels need.
+fn glass_backing(radius: f32, tint: Option<Rgba>, veil: Option<Rgba>, shadow: Option<(f32, f32)>, fallback: Rgba) -> impl IntoElement {
+    let shadow = shadow.map(platform_shadow);
+    gpui::canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            window.paint_glass(bounds, px(radius), tint, Theme::is_light(), Theme::liquid_clear(), fallback);
+            if let Some(veil) = veil {
+                // Inside the glass's edge, so its rim shows and the platform draws the veil above it.
+                window.paint_glass_backing(bounds.inset(px(1.)), px((radius - 1.).max(0.)), veil, veil, 0., shadow);
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
+/// One platform shadow stands for `Theme::elevation`'s layers, as strong as the theme sets them.
+fn platform_shadow((y, blur): (f32, f32)) -> (f32, f32, f32) {
+    (y, blur, Theme::elevation(y, blur).iter().map(|s| s.color.a).sum::<f32>().min(0.9) * 0.7)
 }
 
 pub fn native_fill(g: browser_core::theme::Gradient, radius: f32, shadow: Option<(f32, f32)>) -> impl IntoElement {
     let (from, to) = (gpui::rgba(g.from), gpui::rgba(g.to));
-    // One platform shadow stands for `Theme::elevation`'s layers, as strong as the theme sets them.
-    let shadow = shadow.map(|(y, blur)| (y, blur, Theme::elevation(y, blur).iter().map(|s| s.color.a).sum::<f32>().min(0.9) * 0.7));
+    let shadow = shadow.map(platform_shadow);
     gpui::canvas(|_, _, _| {}, move |bounds, _, window, _| window.paint_glass_backing(bounds, px(radius), from, to, g.angle, shadow)).absolute().inset_0()
 }
 
@@ -32,6 +60,12 @@ pub fn native_fill(g: browser_core::theme::Gradient, radius: f32, shadow: Option
 pub trait GlassExt: Styled + ParentElement + Sized {
     fn panel_fill(self, radius: f32, fill: impl Into<gpui::Fill>, shadow: Option<(f32, f32)>, under: browser_core::theme::Gradient) -> Self {
         match (Theme::liquid(), shadow) {
+            // The platform's fills lie below the page.
+            (Some(_), _) if OVER_PAGE.get() => {
+                let inks = [Secure::text(), Secure::muted(), Secure::warning(), Secure::danger(), Secure::success(), Theme::text(), Theme::muted()];
+                let fill = Theme::hiding(gpui::rgba(under.from), &inks);
+                self.bg(gpui::transparent_black()).child(glass_backing(radius, None, Some(fill), shadow, fill))
+            }
             (Some(_), _) => {
                 let shadows: f32 = shadow.map_or(0., |(y, blur)| Theme::elevation(y, blur).iter().map(|s| s.color.a).sum());
                 self.bg(gpui::transparent_black()).child(native_fill(as_gpui_stacks(under, shadows), radius, shadow))
@@ -80,15 +114,76 @@ pub fn floating<E: Styled + ParentElement>(el: E, radius: f32) -> E {
     glass(el, radius, Behind::Page)
 }
 
+/// A panel floating over the page, such as the sidebar, on glass under `fill`, whose alpha is how
+/// much of the page it hides (`Theme::floating`, `Theme::hiding`). Without glass it is that fill,
+/// opaque, inside `outline`.
+pub fn sheet<E: Styled + ParentElement>(el: E, radius: f32, fill: Rgba, outline: Rgba, shadow: (f32, f32)) -> E {
+    let outline = if on_drawn_glass() { Theme::lit() } else { outline };
+    veiled(el, radius, Theme::over_system_glass(fill), fill, outline, shadow)
+}
+
+/// The site card's `sheet`: as clear as the theme's glass while Tarn's own text reads on it and on
+/// the controls there.
+pub fn site_card<E: Styled + ParentElement>(el: E, radius: f32, shadow: (f32, f32)) -> E {
+    guarded_card(el, radius, shadow, &[Secure::text()])
+}
+
+/// `site_card` for a question, or one that `alarms` with the warning and danger colours.
+pub fn question_card<E: Styled + ParentElement>(el: E, radius: f32, shadow: (f32, f32), alarms: bool) -> E {
+    let inks = [Secure::text(), Secure::muted(), Secure::accent_text(), Secure::warning(), Secure::danger()];
+    guarded_card(el, radius, shadow, if alarms { &inks } else { &inks[..3] })
+}
+
+fn guarded_card<E: Styled + ParentElement>(el: E, radius: f32, shadow: (f32, f32), inks: &[Rgba]) -> E {
+    let fill = Theme::guarded(Secure::surface(), |t| t.surface, inks, &[on_control(Secure::hover()), on_control(Secure::pressed())]);
+    let (fill, outline) = if on_drawn_glass() { (Rgba { a: 1., ..fill }, Secure::lit()) } else { (fill, Secure::muted()) };
+    veiled(el, radius, fill, fill, outline, shadow)
+}
+
+/// The tint `over` a control's own, as one.
+fn on_control(over: Rgba) -> Rgba {
+    Rgba { a: 1. - (1. - Secure::control().a) * (1. - over.a), ..over }
+}
+
+fn on_drawn_glass() -> bool {
+    Theme::tokens().glass > 0 && Theme::floats_drawn()
+}
+
+fn veiled<E: Styled + ParentElement>(el: E, radius: f32, veil: Rgba, fill: Rgba, outline: Rgba, shadow: (f32, f32)) -> E {
+    if on_drawn_glass() {
+        return el.bg(fill).shadow(crate::theme::halo(shadow.1)).child(div().absolute().inset_0().rounded(px(radius)).border_1().border_color(outline));
+    }
+    if Theme::tokens().glass == 0 || Theme::liquid().is_none() {
+        return el
+            .bg(Rgba { a: 1., ..fill })
+            .shadow(Theme::elevation(shadow.0, shadow.1))
+            .child(div().absolute().inset_0().rounded(px(radius)).border_1().border_color(outline));
+    }
+    clear(el, gpui::transparent_black()).child(glass_backing(radius, None, Some(veil), Some(shadow), fill))
+}
+
 fn glass<E: Styled + ParentElement>(el: E, radius: f32, behind: Behind) -> E {
     if behind == Behind::Page && Theme::opaque_over_page() {
         return el;
     }
+    let behind = if OVER_PAGE.get() { Behind::Page } else { behind };
     match (Theme::liquid_tint(), Theme::drawn_glass(behind)) {
-        (Some(tint), _) => clear(el, edge()).child(glass_backing(radius, Some(tint), Theme::control())),
+        (Some(tint), _) => clear(el, edge()).child(glass_backing(
+            radius,
+            Some(tint),
+            over_page_veil(Theme::over_system_glass(gpui::rgba(Theme::floating().bar))),
+            None,
+            Theme::control(),
+        )),
+        // Pop-up windows, all that Windows shows over a page, have nothing beneath their fill.
+        (None, Some(g)) if behind == Behind::Page && !OVER_PAGE.get() && Theme::floats() => drawn(el, radius, g, Rgba { a: 1., ..Theme::surface() }, edge()),
         (None, Some(g)) => drawn(el, radius, g, gpui::rgba(g.tint), edge()),
         (None, None) => el,
     }
+}
+
+fn over_page_veil(fill: Rgba) -> Option<Rgba> {
+    OVER_PAGE.get().then_some(fill)
 }
 
 /// Clears the fill, edge and shadow the glass replaces; a shadow left under the clear fill shows as a grey stain.
@@ -103,17 +198,27 @@ fn edge() -> gpui::Hsla {
 
 /// A control on Liquid Glass tinted with `color` when it is on, such as a filled button.
 pub fn tinted<E: Styled + ParentElement>(el: E, radius: f32, color: Rgba) -> E {
-    tinted_with_edge(el, radius, color, edge())
+    tinted_with_edge(el, radius, color, |c| c, edge())
 }
 
 /// `tinted` for security UI, such as the address field: its edge never takes a theme colour.
 pub fn secure<E: Styled + ParentElement>(el: E, radius: f32, fill: Rgba) -> E {
-    tinted_with_edge(el, radius, fill, gpui::transparent_black())
+    tinted_with_edge(el, radius, fill, address_fill, gpui::transparent_black())
 }
 
-fn tinted_with_edge<E: Styled + ParentElement>(el: E, radius: f32, color: Rgba, edge: gpui::Hsla) -> E {
+/// The address's fill over a page: Tarn's own text, warning and raised shield stay readable on it.
+pub fn address_fill(fill: Rgba) -> Rgba {
+    Theme::guarded(
+        fill,
+        |t| t.panel_nav,
+        &[Secure::text(), Secure::shield_raised(), Secure::warning()],
+        &[Secure::control(), Secure::hover(), Secure::pressed()],
+    )
+}
+
+fn tinted_with_edge<E: Styled + ParentElement>(el: E, radius: f32, color: Rgba, veil: fn(Rgba) -> Rgba, edge: gpui::Hsla) -> E {
     match (Theme::liquid_tint_of(color), Theme::drawn_glass(Behind::Window)) {
-        (Some(tint), _) => clear(el, edge).child(glass_backing(radius, Some(tint), color)),
+        (Some(tint), _) => clear(el, edge).child(glass_backing(radius, Some(tint), over_page_veil(veil(color)), None, color)),
         (None, Some(g)) => drawn(el, radius, g, color, edge),
         (None, None) => el,
     }
@@ -123,7 +228,7 @@ fn tinted_with_edge<E: Styled + ParentElement>(el: E, radius: f32, color: Rgba, 
 /// rim along the top and a low one along the bottom.
 fn drawn<E: Styled + ParentElement>(el: E, radius: f32, g: DrawnGlass, fill: Rgba, edge: gpui::Hsla) -> E {
     let layer = || div().absolute().inset_0().rounded(px(radius));
-    let sheen = linear_gradient(180., linear_color_stop(gpui::rgba(g.sheen), 0.), linear_color_stop(gpui::transparent_black(), 0.6));
+    let sheen = linear_gradient(180., linear_color_stop(gpui::rgba(g.sheen), 0.), linear_color_stop(gpui::rgba(g.sheen & !0xff), 0.6));
     el.bg(fill)
         .border_color(edge)
         .child(layer().bg(sheen))
@@ -171,6 +276,13 @@ pub fn page_under(opener: WindowId, at: Bounds<Pixels>) -> Option<u32> {
 /// (`Theme::glass_ink`) while it is built, laid out and painted.
 pub fn over_page<E: IntoElement>(popup: GlassPopup, under: Option<u32>, build: impl FnOnce() -> E) -> Inked {
     let ink = Theme::glass_ink(popup, under);
+    Inked { ink, element: Some(Theme::with_ink(ink, || build().into_any_element())) }
+}
+
+/// Part of the window on `sheet`: its text colours are the floating chrome's, or
+/// Tarn's own for a `secure` one, such as the site card.
+pub fn on_sheet<E: IntoElement>(secure: bool, build: impl FnOnce() -> E) -> Inked {
+    let ink = Some(Theme::floating_ink(secure));
     Inked { ink, element: Some(Theme::with_ink(ink, || build().into_any_element())) }
 }
 

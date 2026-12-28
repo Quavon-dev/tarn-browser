@@ -1,15 +1,15 @@
 # Shared core
 
 Status: `crates/browser-core` exists and every window shares one `Core` (see §3). The macOS and Windows
-shells use GPUI, and Linux, iOS and Android get a Native Shell (NSH) shell (plan
-`docs/nsh-plan.md`). All shells should run the same browser logic. This document fixes the interface between that logic
+shells use GPUI, Linux and iOS a Native Shell (NSH) shell (plan `docs/nsh-plan.md`), and Android a
+Kotlin and Compose shell (`docs/mobile-plan.md` §1). All shells should run the same browser logic. This document fixes the interface between that logic
 and each platform's web view, and when the logic moves out of `crates/app`.
 
 ## 1. Contract: the web view
 
 Every shell's web view offers the same operations and reports the same events. The reference is
 `engine::WebView` (`crates/engine/src/view.rs`) and `engine::Event`
-(`crates/engine/src/events.rs`). The NSH component `tarn.webview` follows the same contract.
+(`crates/engine/src/events.rs`). The NSH component `tarn.webview` and Android's `TarnWebView` follow the same contract.
 
 **Operations:**
 - create for a profile's data store, or the own one of the tab's space
@@ -29,6 +29,13 @@ Every shell's web view offers the same operations and reports the same events. T
   reaches, are not listed; Linux: WebKitGTK's `back_forward_list`; iOS: `backForwardList`; Android:
   `copyBackForwardList` and `goBackOrForward`. NSH components: `readHistory` `{back}`, answered by
   `historyList` `{back, entries}`, and `goToHistory` `{offset, url}`;
+- on Linux only, because the Rune shell reaches WebKitGTK through `linux/webkit`: the `hidden` prop
+  marks a page nobody sees (link summaries, Browse for Me), which then passes `browse_refused` at each
+  address and hop and saves nothing; `load` takes `from`, the page whose link it is; the `edit`
+  command runs an editing command; `searchMenu` names the selection menu's search entry, reported as
+  `searchSelection`; `pageEntries` adds Zap Element to the page's menu, reported as `zapElement`;
+  `cursor {name}` is the pointer the page wants. macOS and Windows have the same
+  through `engine::WebView` or the engine itself;
 - `load_file`: a file the user picked with Open File; `load` refuses `file:` URLs, and the gate
   lets a main-frame `file:` navigation through only for this load or the user's Back, Forward or
   Reload onto a file the view opened this way (`nav_policy::file_open`, `Source::FileOpen`). NSH components take it as the
@@ -49,6 +56,19 @@ Every shell's web view offers the same operations and reports the same events. T
   over the page (`browser_core::theme::glass_ink`). Not done yet with Chromium (port backlog).
   NSH components do not take it: no system glass of theirs lies over the page (`docs/nsh-plan.md`,
   `docs/mobile-plan.md`);
+- `tell`, `take_told`, `press_told`, `focus_told` and `show_told`: only for a shell that draws the
+  page itself (offscreen Chromium), where the system finds no web view to read. While an assistive
+  program reads the window, Chromium reports the trees of the pages on screen,
+  `engine::page_tree` joins the frames of each into one, and the shell lays it over the picture as
+  elements without a look. The reports come from the page's process, so their size, depth and texts
+  are bounded, and a password is told only by its length. What the reader presses arrives as a click
+  on that place, under the same rules as the user's own;
+- `drop_files`, with the events `Carries` and `FilesLeft`: only for a shell that draws the page
+  itself, where Chromium leaves dragging to it. What a page drags of its own stays inside that page,
+  without the files or file contents it may carry; the shell draws its picture under the pointer.
+  Files the user drops go to the page at that place. One the page leaves alone Chromium would open:
+  that load stays refused as every other of a `file:` address, and the shell gets the files back and
+  opens them as if they had been dropped on the start page;
 - `set_passwords` and `open_passwords`: the vault a view may offer logins from, with the picker's
   colours, or none, which closes the picker and cancels a fill; and the picker at the page's focused
   field, for Fill Password. macOS WebKit only so far (port backlog); Chromium views take both and do
@@ -71,10 +91,10 @@ Every shell's web view offers the same operations and reports the same events. T
   Android;
 - `find`, `print`, `snapshot_png`, `pdf`, `picture_in_picture` (`page_scripts::PipMode`: the user's
   toggle, or enter and exit when a tab with playing video leaves and returns to the screen); Linux has `print` (the GTK print
-  dialog) and `pdf` with the absolute `path` the user picked in the save dialog, printed there by
+  dialog, or with `portal: true` the system's print portal, for a shell whose GTK windows nobody sees, answered by `notice` `{message}` where it cannot) and `pdf` with the absolute `path` the user picked in the save dialog, printed there by
   WebKitGTK and reported on the download route as a finished download; iOS and Android have
   neither yet (`docs/port-backlog.md`); Linux's `snapshot` command answers with a `snapshot` event carrying a PNG
-  `data:` URI at most 752 px wide (the tab hover card), which iOS and Android do not take yet; NSH components: `screenshot` `{seq, name}`, which saves the visible page, or with
+  `data:` URI at most as wide as the `width` it was asked for (752 px without one, for the tab hover card), which iOS and Android do not take yet; NSH components: `screenshot` `{seq, name}`, which saves the visible page, or with
   `fullPage` or `x, y, width, height` (`browser_core::capture::area_args`) that area, as a new PNG
   under the sanitised `name` in Downloads (`browser_core::capture::save_new`), copies it to the
   clipboard (not on Android, `docs/mobile-plan.md`) and answers with the event `screenshot`
@@ -126,7 +146,10 @@ Every shell's web view offers the same operations and reports the same events. T
   from `tabs::Model::assistant_menu` for the page shown (WebKit's menu on macOS, Chromium's on
   macOS and Windows, WebKitGTK's `context-menu` on Linux, the edit menu of a `WKWebView` subclass
   on iOS, the text selection action mode of `PageView` on Android, where the floating toolbar has no
-  submenus and lists the commands in its overflow). A full page is the document cut to
+  submenus and lists the commands in its overflow). The native mobile apps also get `searchMenu`
+  (`command::search_label`, null in a burner tab): its choice emits `searchSelection` `{url, text}`, and the
+  core opens `command::selection_search` of it in a new tab of the space shown; the other clients do not have
+  it yet (`docs/port-backlog.md`). A full page is the document cut to
   `view_policy::SNAPSHOT_MAX_SIDE` and its height to `SNAPSHOT_MAX_PIXELS` at the device scale
   (`view_policy::snapshot_height`, also for rectangles) on macOS and Windows; Linux takes it only
   when the document fits those uncut (WebKitGTK cannot clip a full-document snapshot), answers
@@ -183,14 +206,34 @@ Every shell's web view offers the same operations and reports the same events. T
   and sends no event;
 - `Loading(bool)` on macOS and Windows, `started` and `stopped` on Linux, iOS and Android: a
   main-frame load began before it commits, or ended without `Finished` or `Failed` (a stop, a
-  cancel, a load that turned into a download);
+  cancel, a load that turned into a download). On iOS and Android `loading` says that a later load is
+  under way, so nothing of it ended. A `committed` with `loading` names the page on screen while
+  that later load goes on;
+- `signInRefused {url}` on Android: a sign-in or certificate asked for while a page of another scheme or
+  port is on screen is refused; `mobile-core` keeps it with that tab, says it while the tab is in front and offers `url`
+  in a new tab, except in a burner tab;
+- on Android `failed` carries `errorPage`: WebView replaces the page with an error page of its own, which
+  `mobile-core` keeps covered; without it, and after `certificate_error`, the page before is still in the
+  view and is named again once the failure is dismissed. `finished` carries `uncommitted` where WebView finishes a
+  load that brought no page, such as a download, whose address must not become the page's;
 - `Blocked`, `PopupBlocked`, `Popup`, `ShieldLevelChanged`; `RebuildForLink` on macOS and
-  Windows, for a load that is the page's and needs a view built for another level;
+  Windows, for a load that is the page's and needs a view built for another level. On Linux a
+  shell that sets the `openers` prop gets the window itself: `popup` names it in `view`, already
+  built with its opener's store, level, rules and filters, and the shell takes it over
+  (`take_popup`) or ends it (`drop_popup`); without the prop, and for a link to `_blank`, also one
+  with `rel=opener`, a window has no `window.opener`. The `typing` prop says that a text field has the
+  keyboard, so that Enter and Space open no pop-up;
+- cards: a shell that shows failures as cards over the page sets Linux's `cards` prop, and its view
+  holds the page from an event `Event::covers` names until it commits or the shell sends
+  `cover {on: false}`;
+- drops on Linux: before the shell lets files go over a page it names them with `dropped {files}`;
+  where the page takes none, `filesLeft` gives them back in place of WebKit opening one;
 - `Prompt`, `PeekLink`, `ExternalScheme`, `ContentProcessTerminated`; `PeekLink` is `peek {url}`
   on Linux, sent only for the user's own Shift-click under the pop-up rules; iOS and Android have
   no Shift-click and send none;
-- `OpenTab`: Chromium views only, for a link the user opens in a new tab (Ctrl- or middle-click,
-  the page menu); WebKit views report it as a `Popup`. Open Link in Split View in a link's menu
+- `OpenTab`: macOS and Windows, for a link the user opens in a new tab (⌘-, Ctrl- or middle-click,
+  the page menu; which click opens what is `engine::nav_policy::link_open`); WebKit's page menu
+  reports it as a `Popup`. Open Link in Split View in a link's menu
   sets `split`, which puts the tab beside its opener (macOS WebKit also as `OpenTab`; NSH
   components as `popup` with `split: true`: Linux from WebKitGTK's link menu, iOS and Android from
   the long-press menu while the `splitLinks` prop is set); each takes the pop-up checks;
@@ -213,11 +256,20 @@ Every shell's web view offers the same operations and reports the same events. T
   gesture and send none;
 - `Closed`: the page closed its window (`window.close()`), which the engine allows only for a
   window a script opened or one with a single page in its history; the shell closes its tab, peek
-  or window. macOS and Windows only so far; NSH components are to send `closed`
-  (`docs/port-backlog.md`);
+  or window. A tab a page opened goes back to its opener (`browser_core::tabs::Model::after_popup`),
+  without a "Tab closed" notice. Linux, iOS and Android send `closed`;
+- `OnlyDownloaded`: the first load of a view that never showed a page became a download; the shell
+  closes the tab when a page opened it, as for `Closed`. macOS WebKit; Linux and mobile as
+  `docs/mobile-plan.md` §2 says, Chromium not yet (`docs/port-backlog.md`);
 - `pressed`: Linux, iOS and Android, a pointer or touch press on the page, which still reaches the
   page, so a split pane takes the focus. macOS and Windows see the same press through the shell's
   mouse monitor (`engine::menu::EventMonitor::on_mouse_down`);
+- `EdgeColourChanged`: another colour at the page's left edge beside the address field, averaged over
+  that height, for `floating::tab_beside`, which gives the selected tab in the sidebar the address
+  field's colour. Sent after a load and while the page is used, at most once a second while it moves,
+  only for a change the eye can see, and never at rest (macOS WebKit, from the picture of the edge
+  that goes on under the sidebar). A shell that draws the page itself reads its frames under the same
+  rule, as wide as the page shows through the field (`page_edge::Beside`). Not done yet elsewhere; a tab without it keeps its see-through pane;
 - `PageColourChanged`: `page_colour` changed (macOS WebKit, observing `underPageBackgroundColor`);
 - `PictureInPictureReturn`: the user pressed the Picture in Picture window's button back to the tab,
   so the shell shows the tab with Tarn in front (macOS WebKit: WKUIDelegate's private
@@ -319,6 +371,9 @@ of the built-in rule list and `Servers::cors_patterns` as the engine's CORS allo
 `Effect::ServersChanged` and after a profile's or a site's Shield level changes, the shell applies
 them to the open pages (`ExtensionPage::set_servers` on macOS): the allowlist empties at once, and
 widens only once the new rule list is attached, before which nothing loads.
+When the user takes a server back, or a level change (`Runtime::level_changed`) puts one out of
+reach, the install's pages that could reach it close (`Effect::Close`); its background starts again
+when it is next needed.
 Android WebView differs in three ways: its gate is asked at document start through a round trip to
 the shell thread (about 40 ms), so `document_start` scripts arrive slightly late; documents of the
 custom scheme get an opaque origin, so extension pages are served with their CSP's `'self'`
@@ -428,7 +483,7 @@ flag is set, with no redirects. Before anything is sent, `ai::transport::allowed
 `https://api.anthropic.com`, `https://api.openai.com` and plain HTTP to `127.0.0.1` (Ollama).
 `ai::OpenAiApi` uses the Responses API with `store: false` and names no tools. macOS, Windows, Linux and iOS use `ai::UreqTransport`
 (rustls with the platform's certificate verifier). Android uses
-`tarn_mobile_android::HostTransport`, which streams through the Java host's `Fetch.post`: that
+`HostTransport` (`mobile/android/rust`), which streams through the Java host's `Fetch.post`: that
 keeps the host's TLS key policy (`StrongKeys`) and proxy hooks, where rustls's platform verifier
 would need its Kotlin component bundled into the APK and initialised over JNI. `Fetch.post` accepts
 HTTPS only, so Ollama is not reachable on Android. Neither transport uses a system or user proxy:
@@ -460,7 +515,7 @@ Each API's key lives behind `ai::Secrets` (`get`, `set`, `delete` by service and
 `assistant::settings::Provider::key_account` names), never in a file or the database.
 `ai::secrets::Keyring` is the Keychain on macOS and iOS, the Credential Manager on Windows and the
 Secret Service over D-Bus on Linux (`oo7`, as `import` already uses). Android uses
-`tarn_mobile_android::Keystore`: the host's `Secrets.java` seals each value with AES-GCM under a key
+`Keystore` (`mobile/android/rust`): the host's `Secrets.java` seals each value with AES-GCM under a key
 generated in the Android Keystore and keeps only the sealed bytes in private preferences, which the
 app excludes from backups.
 
@@ -528,7 +583,7 @@ into `browser-core` waits for a shell-neutral executor. Window placement is in `
 (frame onto a screen, the place a saved window reopens on, what it saves), with the `windows`
 table in `store`.
 
-**NSH shells:** the Linux, iOS and Android shells share `browser_core::command` (input
+**Linux, iOS and Android** share `browser_core::command` (input
 parsing, `engine_key`, the address label: `address`, which the macOS toolbar uses, and its text form `display_host`) and
 `browser_core::prompts` (prompt events, which permission answers are remembered and at which Shield level,
 and the `answer` with `silence` that blocks a page's requests until its next navigation, `docs/mobile-plan.md` §2); like macOS they reload
@@ -537,7 +592,24 @@ a crashed page once and then stop until a page finishes loading; their web views
 The tab, motion and gesture switches and the accent choice are stored under the macOS keys through
 `browser_core::prefs`.
 
-The NSH shells for Linux, iOS and Android (`docs/nsh-plan.md` P2–P4) sit on `browser-core`.
+The NSH shells for Linux and iOS (`docs/nsh-plan.md` P2 and P3) and the Android shell sit on `browser-core`.
+
+**Phones and tablets:** `crates/mobile-core` holds what every mobile shell shares above `browser-core`: `Shell`,
+what each page event means, prompts, extensions, themes. It depends on no UI toolkit, so a native app can sit
+on it as `mobile/app` does. A shell gives it a `data::Platform` (its website data) and a `device::Device` (the
+system services), both without silent defaults for anything that protects a page, and takes the theme from
+`Shell::take_look`. All of it runs on the thread that owns the `Shell`.
+
+**Pages of Settings on phones:** `mobile_core::settings_pages` lists a page as rows, each with its words, its order and
+the complete call it makes; a shell draws the kinds of rows and sends a call back unchanged, with nothing added but what
+the user typed or picked for it. A call whose answer holds `confirm` changed nothing: the shell asks that question and
+sends the call again with `confirmed`. A new question therefore belongs in `settings_pages::question`, never in a shell,
+and a new setting is a row there, which the search of Settings then finds. A picked file is copied into the app's cache
+folder, the only one the core reads such a file from, and the core deletes the copy. Leaving a page, or
+`{"do": "away"}` when the app goes to the background, saves only a change to something that exists (`rows::saves`). What
+would make something new, a site's script and CSS, and what lowers a protection wait for their button (`rows::sends`).
+Their text stays in memory for the page's next visit in the same profile, until Cancel, the end of a private space or the
+end of the app; it is never written to disk.
 
 **Shortcut tips:** `browser_core::hints::Throttle` decides whether a toast names a command's
 shortcut after it ran from the command bar (`Throttle::hint`, text `hints::text`): at most
@@ -599,6 +671,9 @@ its spring, from where a running slide or drag stands, or `None` under Reduce Mo
 Windows). The spring is critically damped: `spring` in `crates/ui/src/motion.rs`, and
 `SPRING_DAMPING` in `nsh-shared/src/motion.rs`, whose `space_switch` animates Linux, iOS and
 Android's layout on that spring over `SLIDE` before a click, key or swipe switches the space.
+A native mobile shell sends the finger's way as `spacePull` and gets the colours blended by
+`theme::Tokens::blend`, never between dark and light or with a private space; the core keeps the
+security surfaces in the colours of the space shown. `spaceSwipe` says where letting go leads.
 
 **Density:** `prefs::COMPACT` (Settings › Appearance, explained by `prefs::COMPACT_NOTE`) picks
 the second of each density token, `TAB_ROW` and `ROW_GAP`, defined once in `crates/ui/src/theme.rs`
@@ -619,11 +694,11 @@ table. Nothing is fetched, so there is no currency conversion.
 
 **Command bar sections:** while nothing is typed (`palette::sectioned`), every client lists
 `palette::sections(state, offered, data)` instead of ranked rows, under `command::Section` headers:
-Now (commands for the current tab), Favorites (pinned tabs, then top-level bookmarks), Recent Tabs
-(the `SECTION_ROWS` most recently used other tabs), Frequent (history by `suggest::frecency`) and
+Switch To (the `SECTION_ROWS` most recently used other tabs), Do (commands for the current tab),
+Favorites (pinned tabs, then top-level bookmarks), Frequent (history by `suggest::frecency`) and
 Quick Actions; empty sections are left out and a page shows once. `palette::Data` carries the
 space's tabs, the active tab, the profile's bookmarks and the history the bar already loaded. A
-private space lists no Recent Tabs and no Frequent rows. Nothing is highlighted until the user
+private space lists only its pinned tabs under Switch To and no Frequent rows. Nothing is highlighted until the user
 moves, so Enter on the empty field opens nothing.
 
 **Command bar actions:** `palette::actions(item, spaces)` is the actions page of a row

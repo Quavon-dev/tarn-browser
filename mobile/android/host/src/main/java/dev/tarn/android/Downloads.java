@@ -36,7 +36,7 @@ final class Downloads {
     }
 
     /** {@code siteLevel} is set for an extension's download: every hop must pass {@code Native.extensionDownloadAllowed}. */
-    record Request(String url, String userAgent, String disposition, String mime, String top, int level,
+    record Request(String url, String userAgent, String disposition, String mime, String top, int level, boolean filtered,
                    String cookies, String name, int startLevel, ToIntFunction<String> siteLevel) {}
 
     private static final int MAX_REDIRECTS = 5;
@@ -276,6 +276,11 @@ final class Downloads {
         }
     }
 
+    static void end(String id) {
+        Transfer transfer = find(id);
+        if (transfer != null) transfer.cancel();
+    }
+
     static Transfer find(String id) {
         return id == null ? null : ACTIVE.get(id);
     }
@@ -312,6 +317,10 @@ final class Downloads {
         String name = name(request);
         Transfer transfer = new Transfer(request, directory(context), name, sort, listener);
         String scheme = Uri.parse(request.url()).getScheme();
+        if ("file".equals(scheme)) {
+            transfer.post("state", "failed", "name", name, "local", true);
+            return null;
+        }
         if (!"http".equals(scheme) && !"https".equals(scheme)) {
             transfer.post("state", "failed", "name", name, "message", "Only web downloads are supported");
             return null;
@@ -333,7 +342,7 @@ final class Downloads {
         String web = Native.webUrl(target);
         if (web == null) throw new IOException("Only web downloads are supported");
         if (Native.decide(web, Native.LINK) != Native.ALLOW) throw new IOException("Blocked by navigation policy");
-        int verdict = Native.verdict(web, request.top(), Native.OTHER, request.level());
+        int verdict = Native.verdict(web, request.top(), Native.OTHER, request.level(), request.filtered());
         if (verdict == Native.VERDICT_BLOCK) throw new IOException("Blocked by Shield");
         if (verdict == Native.VERDICT_MAKE_HTTPS) web = "https" + web.substring("http".length());
         String host = Native.urlHost(web);

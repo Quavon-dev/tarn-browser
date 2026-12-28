@@ -212,6 +212,6 @@ pub fn sheet(ui: Ui, folder: Option<Id>) -> impl IntoElement {
         .gap_2()
         .children(current.map(|m| section(bounded_title(&m.title))))
         .child(actions)
-        .child(text_field("Search Bookmarks", "Search Bookmarks").value(move || query.get()).on_change(move |v: &str| query.set(v.to_owned())))
+        .child(text_field("Search bookmarks", "Search bookmarks").value(move || query.get()).on_change(move |v: &str| query.set(v.to_owned())))
         .child(list)
 }

@@ -19,7 +19,8 @@ Set-Content -LiteralPath (Join-Path $package 'tarn-portable') -Value ''
 Set-Content -LiteralPath (Join-Path $package 'locales\en-US.pak') -Value 'en'
 $zip = Join-Path $tmp 'Tarn-v9.9.9-windows-x64-portable-unsigned.zip'
 Compress-Archive -LiteralPath $package -DestinationPath $zip
-Set-Content -LiteralPath (Join-Path $tmp 'Tarn-v9.9.9-windows-x64-setup-unsigned.exe') -Value 'setup'
+$setup = Join-Path $tmp 'Tarn-v9.9.9-windows-x64-setup-unsigned.exe'
+Add-Type -OutputAssembly $setup -OutputType ConsoleApplication -TypeDefinition 'class Setup { static int Main() { return 7; } }'
 
 # The published script with its downloads served from $tmp, which Windows PowerShell reads as file:// URLs.
 function Render([string]$PortableSha) {
@@ -30,7 +31,7 @@ function Render([string]$PortableSha) {
         '@TAG@' = 'v9.9.9'
         '@REPO@' = 'Quavon-dev/tarn-browser'
         '@SETUP_NAME@' = 'Tarn-v9.9.9-windows-x64-setup-unsigned.exe'
-        '@SETUP_SHA256@' = '0' * 64
+        '@SETUP_SHA256@' = (Get-FileHash -Algorithm SHA256 -LiteralPath $setup).Hash
         '@PORTABLE_NAME@' = 'Tarn-v9.9.9-windows-x64-portable-unsigned.zip'
         '@PORTABLE_SHA256@' = $PortableSha
     }
@@ -83,6 +84,8 @@ Set-Content -LiteralPath (Join-Path $foreign 'letter.txt') -Value 'mine'
 Expect 'foreign folder refused' $true (Throws { & $good -Portable -Path $foreign } '*neither empty nor a portable Tarn*')
 Expect 'foreign folder untouched' $true ((Get-Content -LiteralPath (Join-Path $foreign 'letter.txt')) -eq 'mine')
 Expect 'drive refused' $true (Throws { & $good -Portable -Path ([IO.Path]::GetPathRoot($tmp)) } '*is a drive*')
+
+Expect 'an install over a running Tarn says what to do' $true (Throws { & $good } 'Quit Tarn, then run this again.')
 
 Remove-Item -LiteralPath $tmp -Recurse -Force
 if ($failed) { exit 1 }

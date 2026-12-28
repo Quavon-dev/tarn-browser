@@ -1,0 +1,31 @@
+[package]
+name = "rune-cli"
+version = "0.0.1"
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Cross-platform CLI for creating, checking, and running Rune apps with guarded hot reload."
+
+[[bin]]
+name = "rune"
+path = "src/main.rs"
+
+[dependencies]
+rune-core = { workspace = true }
+miniz_oxide = { workspace = true }
+notify = "8.2"
+quote = "1"
+rune-preview = { workspace = true }
+serde_json = { workspace = true }
+syn = { version = "2", features = ["full", "visit", "visit-mut"] }
+toml_edit = "0.25"
+wasmparser = { version = "0.239", default-features = false, features = ["std", "validate", "features", "simd"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }
+
+[dev-dependencies]
+rune-update = { workspace = true, features = ["manifest-sign", "win-install"] }
+
+[lints]
+workspace = true

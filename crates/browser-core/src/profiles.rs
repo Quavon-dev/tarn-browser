@@ -12,6 +12,21 @@ pub const RETIRED_STORES: &str = "retired_stores";
 pub const LOCKDOWN_WIPE: &str =
     "Lockdown deletes the cookies and site data this profile has stored, except data it shares with another profile. Open pages reload.";
 
+pub const SHARE_NOTE: &str = "Both profiles use the same logins, cookies and site data, so sites can link them. Deleting data in either, or choosing Lockdown in the one whose data is shared, clears it for both.";
+
+/// `LOCKDOWN_WIPE` for one profile, naming the others that share its data and lose it too.
+pub fn lockdown_wipe(disk: &Store, id: Id) -> String {
+    let own_store = identity(disk, id).unwrap_or_default();
+    let names: Vec<_> = crate::profile_data::borrowers(disk, id, &own_store).iter().map(|p| format!("“{}”", crate::text::bounded_title(&p.name))).collect();
+    if names.is_empty() {
+        return LOCKDOWN_WIPE.into();
+    }
+    format!(
+        "Lockdown deletes the cookies and site data this profile has stored. Sharing them with {} ends, and they are gone there too. Open pages reload.",
+        names.join(", ")
+    )
+}
+
 pub fn lockdown_question(profile: &str) -> String {
     format!("Use Lockdown for the profile \u{201C}{profile}\u{201D}?")
 }
@@ -51,6 +66,10 @@ pub(crate) fn create_in(disk: &Store, new: &NewProfile, uuid: &str) -> Result<(I
         share_store(disk, &mut p);
         p.data_store_uuid
     });
+    let locked = |uuid: &String| {
+        disk.profiles().unwrap_or_default().iter().any(|p| crate::profile_data::lends(disk, p, uuid) && p.shield_level == ShieldLevel::Lockdown)
+    };
+    let shared = shared.filter(|uuid| !locked(uuid));
     let id = disk.create_profile(new.name, uuid, false)?.id;
     disk.set_profile(id, new.name, new.color)?;
     disk.set_profile_shield_level(id, new.level)?;
@@ -68,6 +87,11 @@ pub fn dev_space(disk: &Store, uuid: &str) -> Option<store::Space> {
         Some(p) => disk.spaces(p.id).ok()?.into_iter().next(),
         None => disk.create_dev_profile(uuid).ok().map(|(_, space)| space),
     }
+}
+
+/// `dev_space` with a data store of its own for a profile made now.
+pub fn open_dev_space(disk: &Store) -> Option<store::Space> {
+    dev_space(disk, &uuid::Uuid::new_v4().to_string())
 }
 
 pub const CHANGED: &str = "The profile changed in another window, so nothing was deleted. Ask again.";
@@ -96,14 +120,17 @@ pub fn delete(disk: &Store, id: Id) -> Option<Deleted> {
     share_store(disk, &mut profile);
     disk.delete_profile(id).ok()?;
     crate::sync::forget_profile(disk, id);
-    for key in [shared_key(id), engine_key(false, id), crate::theme::pages_setting(id)] {
+    for key in [shared_key(id), crate::profile_data::lent_key(id), engine_key(false, id), crate::theme::pages_setting(id)] {
         disk.delete_setting(&key).ok();
     }
-    let still_used = profiles.into_iter().filter(|p| p.id != id).any(|mut p| {
-        share_store(disk, &mut p);
-        p.data_store_uuid == profile.data_store_uuid
-    });
-    Some(Deleted { own_store, store: profile.data_store_uuid, still_used })
+    let store = profile.data_store_uuid;
+    let still_used = crate::profile_data::store_is_held(disk, id, &store);
+    if !still_used {
+        for borrower in crate::profile_data::borrowers(disk, id, &store) {
+            disk.set_setting(&shared_key(borrower.id), "").ok();
+        }
+    }
+    Some(Deleted { own_store, store, still_used })
 }
 
 pub fn retired_stores(disk: &Store) -> Vec<String> {
@@ -134,6 +161,33 @@ mod tests {
         assert!(!shield_wipes_data(ShieldLevel::Strict, false, ShieldLevel::Standard));
         assert!(!shield_wipes_data(ShieldLevel::Lockdown, false, ShieldLevel::Lockdown), "already in Lockdown");
         assert!(!shield_wipes_data(ShieldLevel::Lockdown, true, ShieldLevel::Standard), "a private space keeps nothing");
+    }
+
+    #[test]
+    fn a_deleted_profiles_store_never_comes_back_through_a_borrower_at_lockdown() {
+        let disk = Store::open_in_memory().unwrap();
+        let [owner, borrower] = ["uuid-a", "uuid-b"].map(|uuid| disk.create_profile(uuid, uuid, false).unwrap().id);
+        disk.set_setting(&shared_key(borrower), "uuid-a").unwrap();
+        disk.set_profile_shield_level(borrower, ShieldLevel::Lockdown).unwrap();
+        assert!(!delete(&disk, owner).unwrap().still_used);
+        disk.set_profile_shield_level(borrower, ShieldLevel::Standard).unwrap();
+        let mut left = disk.profile(borrower).unwrap();
+        share_store(&disk, &mut left);
+        assert_eq!(left.data_store_uuid, "uuid-b");
+    }
+
+    #[test]
+    fn the_lockdown_question_names_who_shares_the_data_and_nobody_shares_it_afterwards() {
+        let disk = Store::open_in_memory().unwrap();
+        let first = disk.create_profile("Personal", "uuid-a", false).unwrap().id;
+        let new = |name| NewProfile { name, color: "blue", level: ShieldLevel::Strict, engine: "Kagi", share: Some(first), space: ["Desk", "green", "code"] };
+        assert_eq!(lockdown_wipe(&disk, first), LOCKDOWN_WIPE);
+        let (work, _) = create(&disk, &new("Work"), "uuid-b").unwrap();
+        assert!(lockdown_wipe(&disk, first).contains("Sharing them with “Work” ends"));
+        assert_eq!(lockdown_wipe(&disk, work), LOCKDOWN_WIPE, "what it shares of another stays there");
+        disk.set_profile_shield_level(first, ShieldLevel::Lockdown).unwrap();
+        let (late, _) = create(&disk, &new("Late"), "uuid-c").unwrap();
+        assert_eq!(disk.setting(&shared_key(late)).unwrap().as_deref(), Some(""), "a profile at Lockdown has no data to share");
     }
 
     #[test]

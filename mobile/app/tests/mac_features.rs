@@ -35,11 +35,11 @@ fn the_mac_layout_offers_assistant_tabs_on_top_density_and_capture() {
     let mut config = EngineConfig::new(Root::of::<tarn_mobile::App>());
     config.clock = nsh_core::time::Clock::manual(std::time::SystemTime::now());
     let mut app = Headless::start(config).unwrap();
-    app.wait_for("label:Get started").unwrap();
+    app.wait_for("label:Get Started").unwrap();
     if app.screen().matches("label:Skip Intro").unwrap() {
         app.press("label:Skip Intro").unwrap();
     }
-    app.press("label:Get started").unwrap();
+    app.press("label:Get Started").unwrap();
     app.wait_for("label:Skip").unwrap();
     app.press("label:Skip").unwrap();
     app.set_viewport(Size::new(Points(1376.), Points(1032.))).unwrap();

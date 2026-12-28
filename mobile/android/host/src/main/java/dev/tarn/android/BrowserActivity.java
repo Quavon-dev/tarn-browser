@@ -15,14 +15,14 @@ import java.nio.file.Files;
 public final class BrowserActivity extends ShellActivity {
     /** One byte past the largest space file the shell reads (`browser_core::space_share`), so a larger one is refused there. */
     private static final int MAX_SPACE_FILE = (1 << 20) + 1;
-    private static final String OPENED = "opened";
+    static final String OPENED = "opened";
     /** The app icon's shortcuts (`res/xml/shortcuts.xml`): `mode` names the window, as `browser_core::incoming::window_mode` reads it. */
     private static final String WINDOW = "de.quavon.tarn.WINDOW";
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
-        startShell(null, false);
+        startShell(false);
         // A recreated activity's intent was handed in already.
         if (state == null) opened(getIntent());
     }
@@ -62,7 +62,7 @@ public final class BrowserActivity extends ShellActivity {
             File file = File.createTempFile("space", ".tarnspace", dir);
             Files.write(file.toPath(), bytes.toByteArray());
             Host.MAIN.post(() -> {
-                if (nsh != null) nsh.openUrl(Uri.fromFile(file).toString());
+                if (browser != null) browser.openSpaceFile(file.getPath());
             });
         } catch (IOException | SecurityException e) {
             android.util.Log.w("tarn", "space file not read");

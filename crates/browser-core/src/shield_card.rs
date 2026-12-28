@@ -110,7 +110,7 @@ pub fn sites_empty(store: &store::Store) -> &'static str {
     if crate::prefs::SHIELD_SITES.on(store) {
         "Sites show here once Shield has stopped something on them."
     } else {
-        "Remember which sites Shield protected is off in Settings › Protection › Blocking."
+        "Remember which sites Shield protected is off in Settings."
     }
 }
 
@@ -138,7 +138,8 @@ fn day_number(iso: &str) -> Option<i64> {
     Some(365 * y + y / 4 - y / 100 + y / 400 + (153 * (m - 3) + 2) / 5 + d - 307)
 }
 
-fn weekday(iso: &str) -> Option<usize> {
+/// Counted from Monday.
+pub(crate) fn weekday(iso: &str) -> Option<usize> {
     Some(day_number(iso)?.rem_euclid(7) as usize)
 }
 
@@ -183,7 +184,7 @@ pub fn site_level_line(site: Option<ShieldLevel>, profile: ShieldLevel) -> Strin
         Some(level) => format!("{}.", motto(level).1),
         None => {
             let (name, meaning) = motto(profile);
-            format!("Follows the profile: {name} — {}.", meaning.to_lowercase())
+            format!("Follows the profile: {name}. {meaning}.")
         }
     }
 }
@@ -513,7 +514,7 @@ mod tests {
         assert_eq!(stopped_chip(-3), None);
         assert_eq!(stopped_chip(1_280).as_deref(), Some("1,280"));
         assert_eq!(site_shield_line(Some(ShieldLevel::Standard), ShieldLevel::Strict, 128), "128 stopped here. Trackers blocked, links cleaned.");
-        assert_eq!(site_shield_line(None, ShieldLevel::Strict, 0), "Follows the profile: Strict — no cross-site referrers.");
+        assert_eq!(site_shield_line(None, ShieldLevel::Strict, 0), "Follows the profile: Strict. No cross-site referrers.");
     }
 
     #[cfg(unix)]
@@ -531,7 +532,7 @@ mod tests {
 
     #[test]
     fn a_site_line_names_the_level_it_follows() {
-        assert_eq!(site_level_line(None, ShieldLevel::Standard), "Follows the profile: Standard — trackers blocked, links cleaned.");
+        assert_eq!(site_level_line(None, ShieldLevel::Standard), "Follows the profile: Standard. Trackers blocked, links cleaned.");
         assert_eq!(site_level_line(Some(ShieldLevel::Lockdown), ShieldLevel::Standard), "No scripts, nothing kept.");
     }
 

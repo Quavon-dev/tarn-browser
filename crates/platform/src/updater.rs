@@ -88,6 +88,49 @@ mod windows;
 #[cfg(windows)]
 pub use windows::Updater;
 
+#[cfg(target_os = "linux")]
+pub use none::Updater;
+
+/// Tarn does not look for its own updates on Linux.
+#[cfg(target_os = "linux")]
+mod none {
+    use std::path::Path;
+
+    use super::Report;
+
+    pub enum Updater {}
+
+    impl Updater {
+        pub fn start(_: bool, _: bool, _: bool, _: &Path, _: impl Fn(Report) + Send + 'static) -> Option<Updater> {
+            None
+        }
+
+        pub fn set_automatic(&self, _: bool) {
+            match *self {}
+        }
+
+        pub fn set_nightly(&self, _: bool) {
+            match *self {}
+        }
+
+        pub fn check_now(&self) {
+            match *self {}
+        }
+
+        pub fn ready_version(&self) -> Option<String> {
+            match *self {}
+        }
+
+        pub fn install_on_quit(&self) -> bool {
+            match *self {}
+        }
+
+        pub fn quitting(&self) {
+            match *self {}
+        }
+    }
+}
+
 #[cfg(target_os = "macos")]
 mod mac {
     use std::cell::Cell;

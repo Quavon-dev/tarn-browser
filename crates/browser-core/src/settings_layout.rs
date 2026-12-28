@@ -33,7 +33,7 @@ pub const PANES: [PaneInfo; 10] = [
         pane: Pane::Profile,
         name: "Profile",
         summary: "Shield level, what it stopped, the default browser, your profiles and the sites you set something for.",
-        words: "shield level standard strict lockdown card week default browser import profiles new edit delete sites",
+        words: "shield level protection standard strict lockdown card week default browser import profiles new edit delete sites",
     },
     PaneInfo {
         pane: Pane::Sync,
@@ -100,6 +100,60 @@ pub const TABS: [Tab; 6] = [
     Tab { name: "Extensions & AI", main: &[Pane::Extensions, Pane::Ai], more: &[] },
     Tab { name: "Advanced", main: &[Pane::General], more: &[Pane::Developer] },
 ];
+
+/// A row of the Settings list on iOS and Android, with the colour of its icon's tile.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Section {
+    pub name: &'static str,
+    pub glyph: &'static str,
+    pub color: u32,
+    pub opens: Opens,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Opens {
+    Pane(Pane),
+    About,
+    Shortcuts,
+}
+
+const fn section(name: &'static str, glyph: &'static str, color: u32, opens: Opens) -> Section {
+    Section { name, glyph, color, opens }
+}
+
+pub const SECTIONS: [Section; 11] = [
+    section("General", "gear", 0x8b8f95, Opens::Pane(Pane::General)),
+    section("Themes", "palette", 0xff3b63, Opens::Pane(Pane::Appearance)),
+    section("Privacy & Shield", "shield", 0x0a84ff, Opens::Pane(Pane::Privacy)),
+    section("Tabs", "layout-grid", 0xff9500, Opens::Pane(Pane::Tabs)),
+    section("Search", "search", 0x28a745, Opens::Pane(Pane::Search)),
+    section("Sync", "refresh-cw", 0x5ac8fa, Opens::Pane(Pane::Sync)),
+    section("Extensions", "braces", 0x5e5ce6, Opens::Pane(Pane::Extensions)),
+    section("Shortcuts", "command", 0xaf52de, Opens::Shortcuts),
+    section("AI", "sparkles", 0xff2d78, Opens::Pane(Pane::Ai)),
+    section("Developer", "code", 0x0fa3a3, Opens::Pane(Pane::Developer)),
+    section("About Tarn", "info", 0x636366, Opens::About),
+];
+
+/// The section that shows `pane`; the profile's settings are part of General.
+pub fn section_of(pane: Pane) -> &'static Section {
+    let pane = if pane == Pane::Profile { Pane::General } else { pane };
+    SECTIONS.iter().find(|s| s.opens == Opens::Pane(pane)).unwrap_or(&SECTIONS[0])
+}
+
+/// The pages of the desktop's Settings that the shared texts name, by the section that holds them.
+const PATHS: [(&str, &str); 5] = [
+    ("Appearance", "Themes"),
+    ("Browsing › Tabs", "Tabs"),
+    ("Protection › Blocking", "Privacy & Shield"),
+    ("Protection › Sites", "Privacy & Shield"),
+    ("Extensions & AI", "AI"),
+];
+
+/// `text` with the way to a setting as `SECTIONS` names it, for a client that shows those.
+pub fn in_sections(text: &str) -> String {
+    PATHS.iter().fold(text.to_owned(), |text, (page, section)| text.replace(&format!("Settings › {page}"), &format!("Settings › {section}")))
+}
 
 /// A page outside Settings that Settings search still leads to, opened by its palette command.
 pub struct ElsewhereInfo {
@@ -211,14 +265,14 @@ pub const FOLDS: [FoldInfo; 19] = [
         pane: Pane::Appearance,
         title: "Search bar effect and backdrop",
         summary: "The glow around the search field and the scene behind the start page.",
-        words: "search bar effect effects backdrop backdrops background start page glow",
+        words: "search bar effect effects backdrop backdrops background start page glow lake",
     },
     FoldInfo {
         fold: Fold::Window,
         pane: Pane::Appearance,
         title: "Window and sidebar",
         summary: "Density, frame, pinned sites, groups and tab previews.",
-        words: "density compact hide sidebar automatically toolbar address bar top window frame margin edge thickness glass liquid solid style see-through transparency translucent tint blur corners round square pinned sites tiles wide favorites groups folders cards chats bookmarks unread dots sleeping dim hover preview snapshot",
+        words: "density compact hide sidebar automatically toolbar address bar top window frame margin edge thickness glass liquid solid style see-through transparency translucent tint blur corners round square pinned sites tiles wide favorites groups folders cards chats bookmarks unread dots sleeping dim hover preview snapshot plus overview shrink left-handed",
     },
     FoldInfo {
         fold: Fold::Motion,
@@ -530,7 +584,7 @@ pub fn connections(c: &Connections) -> Vec<ConnectionRow> {
         row(
             Connection::Ai,
             "AI requests",
-            "Anthropic (with your API key or through your Claude Code CLI), OpenAI (with your API key, Tidy Tab Titles and Summarise excepted, or through your Codex CLI), or Ollama on this computer, only when you press Send, Retry, a command, Group with Assistant, Tidy Tab Titles or Summarise (in a link preview on macOS, Windows and Linux) in a profile whose assistant is on in Settings › Extensions & AI; never from a private space, a burner tab or a Lockdown page.",
+            "Anthropic (with your API key or through your Claude Code CLI), OpenAI (with your API key, Tidy Tab Titles and Summarize excepted, or through your Codex CLI), or Ollama on this computer, only when you press Send, Retry, a command, Group with Assistant, Tidy Tab Titles or Summarize (in a link preview) in a profile whose assistant is on in Settings › Extensions & AI; never from a private space, a burner tab or a Lockdown page.",
         ),
     ]
     .into_iter()
@@ -654,5 +708,28 @@ mod tests {
         let titles: std::collections::HashSet<_> = SiteSection::ALL.iter().map(|s| s.title()).collect();
         assert_eq!(titles.len(), SiteSection::ALL.len());
         assert_eq!(SiteSection::ALL[0].title(), "Shield overrides");
+    }
+
+    #[test]
+    fn every_pane_has_one_section_and_every_section_its_own_colour() {
+        for p in &PANES {
+            let shown = if p.pane == Pane::Profile { Pane::General } else { p.pane };
+            assert_eq!(section_of(p.pane).opens, Opens::Pane(shown), "{}", p.name);
+            assert_eq!(SECTIONS.iter().filter(|s| s.opens == Opens::Pane(p.pane)).count(), usize::from(p.pane != Pane::Profile), "{}", p.name);
+        }
+        let colors: std::collections::BTreeSet<u32> = SECTIONS.iter().map(|s| s.color).collect();
+        assert_eq!(colors.len(), SECTIONS.len());
+    }
+
+    #[test]
+    fn a_way_to_a_setting_names_a_section_there_is() {
+        for (page, section) in PATHS {
+            assert!(SECTIONS.iter().any(|s| s.name == section), "{page}");
+        }
+        assert_eq!(in_sections(crate::onboarding::Step::Design.note()), "Change it any time in Settings › Themes.");
+        assert_eq!(
+            in_sections("Allow it in System Settings › Privacy & Security › Calendars."),
+            "Allow it in System Settings › Privacy & Security › Calendars."
+        );
     }
 }

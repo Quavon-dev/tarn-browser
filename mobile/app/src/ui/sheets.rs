@@ -235,7 +235,7 @@ pub fn qr(ui: Ui) -> impl IntoElement {
                     .rounded(px(Theme::radius_panel()))
                     .bg(Theme::text)
                     .accessible(true)
-                    .label("QR code")
+                    .label("QR Code")
                     .child(canvas(qr_painter(&code)).w(px(QR_SIZE)).h(px(QR_SIZE))),
             )
             .child(label(host).number_of_lines(1))
@@ -519,7 +519,7 @@ fn swatches(chosen: impl Fn() -> String + Copy + 'static, pick: impl Fn(&'static
         options
             .map(|name| {
                 button()
-                    .accessibility_label(if name.is_empty() { "No Color" } else { name })
+                    .accessibility_label(if name.is_empty() { "No Colour" } else { name })
                     .w(px(TOUCH_TARGET))
                     .h(px(TOUCH_TARGET))
                     .items_center()
@@ -549,7 +549,7 @@ fn swatches(chosen: impl Fn() -> String + Copy + 'static, pick: impl Fn(&'static
 fn custom_swatch(on: Signal<bool>, typed: Signal<String>, pick: impl Fn() + 'static) -> AnyElement {
     let colour = move || browser_core::space_card::custom_color(&typed.get()).and_then(|c| Theme::profile_color(&c));
     button()
-        .accessibility_label("Custom Color")
+        .accessibility_label("Custom Colour")
         .w(px(TOUCH_TARGET))
         .h(px(TOUCH_TARGET))
         .items_center()
@@ -697,7 +697,7 @@ pub fn space_card_parts(ui: Ui, editing: Option<usize>) -> (View, View) {
                                 .map(|note| caption(note).text_color(Secure::warning))
                         }
                     }))
-                    .child(section("Profile Color"))
+                    .child(section("Profile Colour"))
                     .child(swatches(move || draft.get().profile_color, move |c| draft.update(|d| d.profile_color = c.to_owned()), false, None))
             })
         }))
@@ -715,10 +715,10 @@ pub fn space_card_parts(ui: Ui, editing: Option<usize>) -> (View, View) {
                     draft.update(|d| d.color = c);
                 }
             });
-            view().gap_2().child(section("Color")).child(swatches(chosen, pick, true, Some(custom))).child(dynamic(move || {
+            view().gap_2().child(section("Colour")).child(swatches(chosen, pick, true, Some(custom))).child(dynamic(move || {
                 custom_on.get().then(|| {
-                    text_field("Custom Color", "#3a7bd5")
-                        .test_id("Custom Color")
+                    text_field("Custom Colour", "#3a7bd5")
+                        .test_id("Custom Colour")
                         .value(move || typed.get())
                         .on_change(move |v: &str| {
                             typed.set(v.to_owned());
@@ -835,7 +835,7 @@ pub fn profile_card(ui: Ui, id: store::Id) -> View {
         .child(dynamic(move || {
             browser_core::space_card::profile_name_note(&name.get(), others.iter().map(String::as_str)).map(|note| caption(note).text_color(Secure::warning))
         }))
-        .child(section("Color"))
+        .child(section("Colour"))
         .child(swatches(move || color.get(), move |c| color.set(c.to_owned()), false, None))
         .child(
             view()
@@ -975,7 +975,7 @@ pub fn snapshots(ui: Ui) -> impl IntoElement {
 }
 
 pub fn transfers(ui: Ui) -> impl IntoElement {
-    let rows = move || ui.read(|s| s.transfers.clone());
+    let rows = move || ui.read(|s| s.listed_transfers().cloned().collect::<Vec<_>>());
     framed(view().child(each(
         rows,
         |t: &Transfer| (t.id.clone(), t.state.clone(), t.done),
@@ -1141,7 +1141,7 @@ fn share_card(ui: Ui, card: &Card) {
     });
 }
 
-fn read_card(ui: Ui) -> Option<(Card, bool)> {
+pub(super) fn read_card(ui: Ui) -> Option<(Card, bool)> {
     ui.read(|s| {
         let (private, id) = s.model.profile()?;
         let store = s.core.store(private);
@@ -1298,7 +1298,7 @@ pub fn shield_card(ui: Ui) -> impl IntoElement {
 pub fn picking_banner(ui: Ui) -> impl IntoElement {
     dynamic(move || {
         let hint = ui.read(|s| match (s.picking, s.capturing) {
-            (Some(_), _) => Some("Tap an element to hide it on this site."),
+            (Some(_), _) => Some(browser_core::capture::ZAP_HINT_TOUCH),
             (None, Some(_)) => Some(browser_core::capture::ELEMENT_HINT_TOUCH),
             (None, None) => None,
         });

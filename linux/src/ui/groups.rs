@@ -228,7 +228,7 @@ pub(super) fn group_panel(ui: Ui, id: Id) -> AnyElement {
     popover()
         .child(heading(ui, title(format!("Group “{name}”")).truncate()))
         .child(rename_row(ui, format!("group {id}"), &name, move |name| act(ui, |b| b.rename_group(id, &name))))
-        .child(view().flex_col().gap_2().child(small("Color".to_owned())).child(view().flex_row().flex_wrap().gap_2().children(swatches)))
+        .child(view().flex_col().gap_2().child(small("Colour".to_owned())).child(view().flex_row().flex_wrap().gap_2().children(swatches)))
         .child(super::panels::icon_choice(ui, format!("group {id}"), current, move |icon| {
             ui.emoji.set(browser_core::icon::emoji(&icon).to_owned());
             act(ui, |b| b.set_group_icon(id, &icon));

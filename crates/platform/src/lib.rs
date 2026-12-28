@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: The Tarn contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-#[cfg(any(target_os = "macos", windows))]
 pub mod calendar;
 #[cfg(windows)]
 pub mod credentials;
@@ -11,6 +10,7 @@ pub mod file_drag;
 pub mod haptics;
 #[cfg(any(target_os = "macos", windows))]
 pub mod memory;
+pub mod network;
 #[cfg(windows)]
 pub mod process;
 pub mod updater;

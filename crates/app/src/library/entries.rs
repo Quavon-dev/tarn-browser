@@ -152,7 +152,7 @@ fn memory_entries(b: &Browser, query: &str, out: &mut Vec<Entry>) {
     let mut tabs: Vec<(TabKey, &Tab)> = b.model.tabs.iter().filter(|t| library::matches(query, &t.title, &t.url)).map(|t| (b.model.key(t), t)).collect();
     tabs.sort_by_key(|(key, t)| (Reverse(costs.get(key).map_or(0, |c| c.footprint)), Reverse(t.last_active)));
     out.extend(tabs.into_iter().map(|(key, t)| {
-        let detail = crate::memory::detail(costs.get(&key).copied(), b.sleeping(key));
+        let detail = browser_core::memory::detail(costs.get(&key).copied(), b.sleeping(key));
         Entry::Row(Row { item: Item::Tab(key), title: title_or_host(&t.title, &t.url), named: None, detail: Some(detail) })
     }));
     if out.len() > 1 && query.is_empty() {

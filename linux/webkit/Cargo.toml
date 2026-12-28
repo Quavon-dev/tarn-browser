@@ -1,0 +1,30 @@
+[package]
+name = "tarn-webkit"
+version = "0.0.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+rust-version = "1.97"
+description = "Tarn's web view, profile data and extensions on WebKitGTK 6.0, for both Linux shells"
+
+[dependencies]
+browser-core = { path = "../../crates/browser-core" }
+devkit = { path = "../../crates/devkit" }
+engine = { path = "../../crates/engine" }
+shield = { path = "../../crates/shield" }
+store = { path = "../../crates/store" }
+gtk = { package = "gtk4", version = "=0.11.5", features = ["v4_10"] }
+webkit6 = { version = "=0.6.1", features = ["v2_42"] }
+gio = { version = "=0.22.10", features = ["v2_68"] }
+serde_json = "=1.0.157"
+url = "=2.5.9"
+uuid = { version = "1", features = ["v4"] }
+xattr = "=1.7.0"
+futures-channel = "=0.3.34"
+futures-util = { version = "=0.3.34", default-features = false }
+
+[dev-dependencies]
+tempfile = "=3.27.0"
+
+[lints.rust]
+unsafe_code = "forbid"

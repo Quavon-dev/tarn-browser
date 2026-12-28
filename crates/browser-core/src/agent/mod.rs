@@ -32,8 +32,8 @@ pub const MAX_FILL_FIELDS: usize = 50;
 const MAX_LOG: usize = 200;
 const MAX_URL_BYTES: usize = 2048;
 
-pub const OFF: &str = "Agent control is off. Turn it on in Tarn: Settings › Extensions & AI › Agent control › Let AI agents control Tarn.";
-pub const NOT_RUNNING: &str = "Tarn is not running, or agent control is off in Settings › Extensions & AI.";
+pub const OFF: &str = "Agent control is off. Turn it on in Tarn's settings: Agent control › Let AI agents control Tarn.";
+pub const NOT_RUNNING: &str = "Tarn is not running, or agent control is off in its settings.";
 pub const DENIED: &str = "The user denied this.";
 pub const NO_ANSWER: &str = "The user did not answer in time. Ask again later or use ask_user.";
 pub const STOPPED: &str = "The user stopped the agent session.";

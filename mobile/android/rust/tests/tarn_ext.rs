@@ -7,7 +7,7 @@ use std::rc::Rc;
 use browser_core::tarn_ext::{self, Access, Context, Resolver, resources::PAGE_CSP};
 use shield::ShieldLevel;
 use shield::dnr::Scope;
-use tarn_mobile_android::tarn_ext::{self as android, Phase};
+use tarn::tarn_ext::{self as android, Phase};
 
 const STORE: &str = "6f1c2a9e-3b7d-4c55-9a0e-1d2f3a4b5c6d";
 const NORMAL: Context = Context { private: false, burner: false, profile_level: ShieldLevel::Standard, view_level: ShieldLevel::Standard };

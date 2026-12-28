@@ -66,7 +66,20 @@ impl Inner {
     pub(crate) fn locked(&self) -> bool {
         let built = self.built.borrow();
         let Some(built) = built.as_ref() else { return true };
-        built.level == ShieldLevel::Lockdown || built.web.current_url().is_none_or(|u| self.props.borrow().site(&u) == ShieldLevel::Lockdown)
+        built.level == ShieldLevel::Lockdown || self.page_shown(&built.web).is_none_or(|u| self.props.borrow().site(&u) == ShieldLevel::Lockdown)
+    }
+
+    /// A page already open starts to remember the field with it; one that no longer needs to ends with its next load.
+    pub(crate) fn set_last_field(&self, on: bool) {
+        if let Some(built) = self.built.borrow_mut().as_mut().filter(|b| b.last_field != on) {
+            built.last_field = on;
+            crate::ext_view::install_scripts(built, self.mtm);
+        } else {
+            return;
+        }
+        if on {
+            self.run(Some(page_scripts::LAST_FIELD.to_owned()), |_| {});
+        }
     }
 
     fn run(&self, body: Option<String>, done: impl Fn(String) + 'static) {
@@ -102,10 +115,21 @@ impl Inner {
 
     /// In the shell's world, so the page cannot lift the password and card field guard.
     pub(crate) fn ask_selection(&self, command: Option<String>) {
-        let shown = self.web().and_then(|w| w.current_url()).map(|u| u.to_string()).unwrap_or_default();
+        self.send_selection("assistantSelection", json!({ "command": command }));
+    }
+
+    /// In the shell's world, so the page cannot lift the password and card field guard.
+    pub(crate) fn search_selection(&self) {
+        self.send_selection("searchSelection", json!({}));
+    }
+
+    fn send_selection(&self, event: &'static str, data: Value) {
+        let shown = self.web().and_then(|w| self.page_shown(&w)).map(|u| u.to_string()).unwrap_or_default();
         let context = self.context();
         self.run(Some(page_scripts::SELECTED_TEXT.to_owned()), move |text| {
-            context.emit("assistantSelection", json!({ "url": shown, "text": browser_core::page_ops::selection_answer(&text), "command": command }))
+            let mut data = data.clone();
+            (data["url"], data["text"]) = (json!(shown), json!(browser_core::page_ops::selection_answer(&text)));
+            context.emit(event, data)
         });
     }
 
@@ -130,7 +154,7 @@ impl Inner {
 
     pub(crate) fn script_command(&self, name: &str, args: &Value) -> bool {
         let seq = args.get("seq").cloned().unwrap_or(Value::Null);
-        let url = self.web().and_then(|w| w.current_url());
+        let url = self.web().and_then(|w| self.page_shown(&w));
         let shown = url.as_ref().map(|u| u.to_string()).unwrap_or_default();
         let context = self.context();
         match name {
@@ -309,7 +333,8 @@ impl Inner {
             let config = WKSnapshotConfiguration::new(self.mtm);
             if let Some(SnapshotArea::Rect { x, y, width, height }) = area {
                 let scale = web.scroll_view().zoomScale() * web.page_zoom();
-                config.setRect(CGRect::new(CGPoint::new(x * scale, y * scale), CGSize::new(width * scale, height * scale)));
+                let top = web.scroll_view().adjustedContentInset().top;
+                config.setRect(CGRect::new(CGPoint::new(x * scale, top + y * scale), CGSize::new(width * scale, height * scale)));
             }
             config.setAfterScreenUpdates(true);
             let handler = RcBlock::new(move |image: *mut UIImage, _: *mut NSError| done(image.as_ref().and_then(|image| image.png_representation())));

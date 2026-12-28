@@ -136,6 +136,9 @@ impl Browser {
         }
         self.address.opened = Some(Instant::now());
         self.address.placed = None;
+        if self.page_beneath() {
+            return;
+        }
         let (tx, mut rx) = mpsc::unbounded();
         self.address.clicks = self.host.as_ref().and_then(|h| h.on_mouse_down(move |x, y| drop(tx.unbounded_send((x, y)))));
         cx.spawn_in(window, async move |this, cx| {
@@ -181,6 +184,9 @@ impl Browser {
 
     pub(crate) fn sync_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let content = self.address.content.get();
+        if self.command_floats(cx) {
+            return;
+        }
         if !self.inline_editing() {
             let reduce = ui::motion::reduced();
             return self.address.close(reduce, cx);

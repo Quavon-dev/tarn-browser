@@ -104,6 +104,11 @@ impl Step {
     }
 }
 
+/// The texts `Step::Read` answered; none for anything else.
+pub fn read_texts(json: &str) -> Vec<String> {
+    serde_json::from_str(json).unwrap_or_default()
+}
+
 pub fn batches(texts: Vec<String>) -> Vec<(usize, Vec<String>)> {
     texts.chunks(BATCH).enumerate().map(|(i, c)| (i * BATCH, c.to_vec())).collect()
 }

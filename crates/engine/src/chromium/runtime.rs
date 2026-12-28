@@ -6,7 +6,7 @@ use std::ffi::c_void;
 #[cfg(target_os = "macos")]
 use std::ffi::{CStr, CString};
 #[cfg(unix)]
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 #[cfg(target_os = "macos")]
 use std::sync::OnceLock;
@@ -20,134 +20,10 @@ use objc2::runtime::{AnyClass, AnyObject, AnyProtocol, Bool, Imp, Sel};
 #[cfg(target_os = "macos")]
 use objc2::sel;
 
+use super::launch;
+
 #[cfg(target_os = "macos")]
 const FRAMEWORK: &str = "Chromium Embedded Framework.framework/Chromium Embedded Framework";
-const SWITCHES: &[&str] = &[
-    "disable-search-engine-choice-screen",
-    "disable-background-networking",
-    "disable-component-update",
-    "disable-sync",
-    "disable-breakpad",
-    "disable-domain-reliability",
-    "disable-client-side-phishing-detection",
-    "disable-default-apps",
-    "no-first-run",
-    "no-default-browser-check",
-    "no-pings",
-    "metrics-recording-only",
-    // CEF is no official Chrome build, so Chromium would run its stack-sampling profiler after each
-    // start; it only feeds metrics, which Tarn never uploads.
-    "disable-stack-profiler",
-    // Tarn's runtime is the only extension runtime in Chromium tabs (S18); component extensions
-    // such as the PDF viewer still load.
-    "disable-extensions",
-    // Chrome's print preview draws in a `chrome://print` frame, which no Chromium page may load
-    // (`nav_policy::chromium_subframe_allowed`); printing opens the system's own dialog instead.
-    "disable-print-preview",
-];
-/// Switches on Tarn's own argv that would turn off a sandbox, site isolation or web security, run
-/// another program in front of a child, or open a debugging channel; Chromium passes some of the
-/// browser's switches on to every child process. Removed even
-/// though `command_line_args_disabled` already drops argv, should a CEF update stop doing so.
-const REFUSED: &[&str] = &[
-    "no-sandbox",
-    "disable-gpu-sandbox",
-    "single-process",
-    "disable-web-security",
-    "ignore-certificate-errors",
-    "disable-site-isolation-trials",
-    "renderer-cmd-prefix",
-    "utility-cmd-prefix",
-    "gpu-launcher",
-    "browser-subprocess-path",
-    "remote-debugging-port",
-    "remote-debugging-pipe",
-];
-
-/// Chromium preferences Tarn holds fixed, by dotted path. CEF's preference API refuses them at run
-/// time, so they are written before Chromium starts. Permissions that ask default to "block", so Chrome
-/// never asks or counts dismissals, and device choosers (USB, HID, serial, Bluetooth) never open.
-const LOCKED: &[(&str, i64)] = &[
-    ("profile.cookie_controls_mode", 1),
-    ("net.network_prediction_options", 2),
-    ("profile.default_content_setting_values.geolocation", 2),
-    ("profile.default_content_setting_values.notifications", 2),
-    ("profile.default_content_setting_values.media_stream_camera", 2),
-    ("profile.default_content_setting_values.media_stream_mic", 2),
-    ("profile.default_content_setting_values.usb_guard", 2),
-    ("profile.default_content_setting_values.hid_guard", 2),
-    ("profile.default_content_setting_values.serial_guard", 2),
-    ("profile.default_content_setting_values.bluetooth_guard", 2),
-    ("profile.default_content_setting_values.bluetooth_scanning", 2),
-    ("profile.default_content_setting_values.midi_sysex", 2),
-    ("profile.default_content_setting_values.automatic_downloads", 2),
-    ("profile.default_content_setting_values.file_system_write_guard", 2),
-    ("profile.default_content_setting_values.window_placement", 2),
-    ("profile.default_content_setting_values.local_fonts", 2),
-    ("profile.default_content_setting_values.idle_detection", 2),
-    ("profile.default_content_setting_values.clipboard", 2),
-    ("profile.default_content_setting_values.sensors", 2),
-    ("profile.default_content_setting_values.midi", 2),
-    ("profile.default_content_setting_values.storage_access", 2),
-    ("profile.default_content_setting_values.ar", 2),
-    ("profile.default_content_setting_values.vr", 2),
-    ("profile.default_content_setting_values.local_network_access", 2),
-];
-
-/// `preferences` with every `LOCKED` value set, `ssl.error_override_allowed` off, Chrome's
-/// download bubble kept from opening over the page, as Tarn lists downloads itself, Chrome's
-/// form history and address and card autofill off, as the WebKit clients keep none, and the
-/// requests to Google that report a download (Safe Browsing) or a failed page (the connectivity
-/// check) off; unreadable preferences start fresh, as Chromium itself would.
-fn lock_preferences(preferences: &str) -> String {
-    let mut prefs = serde_json::from_str::<serde_json::Value>(preferences).ok().filter(serde_json::Value::is_object).unwrap_or_else(|| serde_json::json!({}));
-    let values = LOCKED.iter().map(|(path, v)| (*path, serde_json::Value::from(*v))).chain([
-        ("ssl.error_override_allowed", false.into()),
-        ("download_bubble.partial_view_enabled", false.into()),
-        ("autofill.profile_enabled", false.into()),
-        ("autofill.credit_card_enabled", false.into()),
-        ("safebrowsing.enabled", false.into()),
-        ("alternate_error_pages.enabled", false.into()),
-    ]);
-    for (path, value) in values {
-        let (parents, leaf) = path.rsplit_once('.').expect("a dotted path");
-        let mut node = &mut prefs;
-        for key in parents.split('.') {
-            let object = node.as_object_mut().expect("an object");
-            node = object.entry(key).or_insert_with(|| serde_json::json!({}));
-            if !node.is_object() {
-                *node = serde_json::json!({});
-            }
-        }
-        node.as_object_mut().expect("an object").insert(leaf.into(), value);
-    }
-    prefs.to_string()
-}
-
-fn write_preferences(profile: &Path) -> bool {
-    let file = profile.join("Preferences");
-    let current = match std::fs::read_to_string(&file) {
-        Ok(s) => s,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(_) => return false,
-    };
-    let staged = profile.join("Preferences.tarn");
-    let (mut dir, mut options) = (std::fs::DirBuilder::new(), std::fs::OpenOptions::new());
-    #[cfg(unix)]
-    {
-        dir.mode(0o700);
-        options.mode(0o600);
-    }
-    dir.recursive(true).create(profile).is_ok()
-        && options
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .open(&staged)
-            .and_then(|mut f| std::io::Write::write_all(&mut f, lock_preferences(&current).as_bytes()).and_then(|()| f.sync_all()))
-            .and_then(|()| std::fs::rename(&staged, &file))
-            .is_ok()
-}
 
 thread_local! {
     static STATE: Cell<State> = const { Cell::new(State::Off) };
@@ -168,10 +44,6 @@ thread_local! {
     /// The swipe navigation last given to Chromium (`set_swipe_navigation`).
     #[cfg(windows)]
     static SWIPE: Cell<Option<bool>> = const { Cell::new(None) };
-    /// Whether the user allowed Chromium's time check with Google (`set_google_time_check`).
-    static GOOGLE_TIME: Cell<bool> = const { Cell::new(false) };
-    /// Whether pages may use WebAuthn (`set_passkeys_at_start`).
-    static PASSKEYS: Cell<bool> = const { Cell::new(true) };
 }
 
 #[cfg(target_os = "macos")]
@@ -208,26 +80,10 @@ wrap_app! {
             }
             // A Windows build started without CEF's sandbox launcher (`cargo run`) gets `no-sandbox`
             // from CEF itself (`Settings::no_sandbox`); without it its children cannot start.
-            for switch in REFUSED.iter().filter(|s| !(**s == "no-sandbox" && unsandboxed())) {
+            for switch in launch::REFUSED.iter().filter(|s| !(**s == "no-sandbox" && unsandboxed())) {
                 line.remove_switch(Some(&CefString::from(*switch)));
             }
-            for switch in SWITCHES {
-                line.append_switch(Some(&CefString::from(*switch)));
-            }
-            // Chrome moves the disk cache of a profile under `~/Library/Application Support` to
-            // `~/Library/Caches`, outside the folder a wipe deletes. With it, each profile's
-            // cache is `<root>/<profile folder name>`, which on Windows is the profile folder.
-            line.append_switch_with_value(Some(&CefString::from("disk-cache-dir")), Some(&CefString::from(self.root.as_str())));
-            // CEF disables features of its own here, which Chromium's children need.
-            let name = CefString::from("disable-features");
-            let old = CefString::from(&line.switch_value(Some(&name))).to_string();
-            let value = disabled_features(&old, GOOGLE_TIME.get());
-            if value != old {
-                line.append_switch_with_value(Some(&name), Some(&CefString::from(value.as_str())));
-            }
-            if !PASSKEYS.get() {
-                line.append_switch_with_value(Some(&CefString::from("disable-blink-features")), Some(&CefString::from("WebAuth")));
-            }
+            launch::tune(line, &self.root);
         }
 
         fn browser_process_handler(&self) -> Option<BrowserProcessHandler> {
@@ -236,22 +92,8 @@ wrap_app! {
 
         #[cfg(windows)]
         fn on_register_custom_schemes(&self, registrar: Option<&mut SchemeRegistrar>) {
-            register_tarn_extension(registrar);
+            super::tarn::declare_scheme(registrar);
         }
-    }
-}
-
-/// `tarn-extension://` as a standard, secure scheme in every process, so an extension page has an
-/// origin of its own (`tarn_ext::SCHEME`); only extension page views serve it, and as a
-/// display-isolated one no web page can frame or link to it.
-#[cfg(windows)]
-fn register_tarn_extension(registrar: Option<&mut SchemeRegistrar>) {
-    if let Some(registrar) = registrar {
-        let options = SchemeOptions::STANDARD.get_raw()
-            | SchemeOptions::SECURE.get_raw()
-            | SchemeOptions::CORS_ENABLED.get_raw()
-            | SchemeOptions::DISPLAY_ISOLATED.get_raw();
-        registrar.add_custom_scheme(Some(&CefString::from(crate::tarn_ext::SCHEME)), options);
     }
 }
 
@@ -288,7 +130,7 @@ wrap_browser_process_handler! {
         }
 
         fn default_client(&self) -> Option<Client> {
-            Some(super::view::ChromeMadeClient::new())
+            Some(super::shared::ChromeMadeClient::new())
         }
 
     }
@@ -317,36 +159,6 @@ pub(crate) fn running() -> bool {
 
 pub(crate) fn failed() -> bool {
     STATE.get() == State::Failed
-}
-
-/// Sets whether Chromium may check the time with `clients2.google.com`; read when Chromium starts.
-/// Its AI Mode check with `www.google.com`, which carries the user's language and country, is
-/// always off.
-pub fn set_google_time_check(allowed: bool) {
-    GOOGLE_TIME.set(allowed);
-}
-
-/// Sets whether pages may ask for a passkey or security key; read when Chromium starts, as CEF
-/// has no per-view switch for WebAuthn.
-pub fn set_passkeys_at_start(on: bool) {
-    PASSKEYS.set(on);
-}
-
-/// CEF's `disable-features` list `old` with Tarn's: the requests to Google (the time check unless
-/// `time_check`, the description of each form for autofill, the translation model) and, on
-/// Windows, the back-forward cache.
-fn disabled_features(old: &str, time_check: bool) -> String {
-    // With the back-forward cache a navigation moves the page into a new view, which Chrome
-    // paints in its theme's new-tab colour: dark grey behind every page without a background
-    // of its own. Without it a navigation keeps its view, and a page left is not kept in memory.
-    let ours = [
-        (cfg!(windows), "BackForwardCache"),
-        (!time_check, "NetworkTimeServiceQuerying"),
-        (true, "AimServerRequestOnStartupEnabled,AimServerRequestOnIdentityChangeEnabled,AimUrlNavigationFetchEnabled"),
-        (true, "AutofillServerCommunication,TranslateRankerQuery,TranslateRankerEnforcement"),
-    ];
-    let ours = ours.into_iter().filter_map(|(on, features)| on.then_some(features));
-    std::iter::once(old).filter(|old| !old.is_empty()).chain(ours).collect::<Vec<_>>().join(",")
 }
 
 /// Chooses Chrome's two-finger swipe back and forward for every browser at once. Chrome keeps it
@@ -429,7 +241,7 @@ pub unsafe fn set_sandbox_info(info: *mut c_void) {
 }
 
 #[cfg(windows)]
-fn sandbox_info() -> *mut u8 {
+pub(crate) fn sandbox_info() -> *mut u8 {
     SANDBOX_INFO.load(std::sync::atomic::Ordering::Relaxed).cast()
 }
 
@@ -451,8 +263,9 @@ fn start(root: &Path) -> bool {
         return false;
     }
     let Some(root) = std::fs::create_dir_all(root).and_then(|()| std::path::absolute(root)).ok() else { return false };
+    launch::drop_usage_records(&root);
     // In-memory stores (private, Lockdown) inherit the preferences of Chromium's default profile.
-    if !write_preferences(&root.join("Default")) {
+    if !launch::lock_profile(&root.join("Default")) {
         return false;
     }
     super::pump_windows::init(|| pump(std::ptr::null_mut()));
@@ -483,7 +296,7 @@ pub fn subprocess() -> Option<i32> {
 
 /// The message a renderer sends with its process id when it starts a main-frame document; the
 /// macOS helper (crates/chromium-helper) sends the same.
-pub(super) const RENDERER_PID: &str = "tarn.renderer-pid";
+const RENDERER_PID: &str = "tarn.renderer-pid";
 
 #[cfg(windows)]
 wrap_app! {
@@ -495,14 +308,13 @@ wrap_app! {
         }
 
         fn on_register_custom_schemes(&self, registrar: Option<&mut SchemeRegistrar>) {
-            register_tarn_extension(registrar);
+            super::tarn::declare_scheme(registrar);
         }
     }
 }
 
-#[cfg(windows)]
 wrap_render_process_handler! {
-    struct ChildRenderer;
+    pub(crate) struct ChildRenderer;
 
     impl RenderProcessHandler {
         fn load_handler(&self) -> Option<LoadHandler> {
@@ -511,7 +323,6 @@ wrap_render_process_handler! {
     }
 }
 
-#[cfg(windows)]
 wrap_load_handler! {
     struct ChildLoad;
 
@@ -525,6 +336,15 @@ wrap_load_handler! {
             }
         }
     }
+}
+
+/// The process id in a renderer's `RENDERER_PID` message. A renderer is untrusted: the id counts
+/// only when it names one of Tarn's own processes.
+pub(crate) fn reported_renderer(message: &mut ProcessMessage) -> Option<u32> {
+    if CefString::from(&message.name()).to_string() != RENDERER_PID {
+        return None;
+    }
+    message.argument_list().and_then(|a| u32::try_from(a.int(0)).ok()).filter(|p| tarn_process(*p))
 }
 
 /// Whether `pid` is another running process of this Tarn executable (a Chromium child).
@@ -558,7 +378,8 @@ fn frameworks() -> Option<&'static Path> {
     OWN.get_or_init(|| contents().and_then(|c| c.join("Frameworks").canonicalize().ok())).as_deref()
 }
 
-/// The executable of the helper Chromium runs pages in (`scripts/bundle.sh`).
+/// The executable of the helper Chromium runs pages in (`scripts/bundle.sh`, and with a capital
+/// `desktop/scripts/bundle.sh`).
 #[cfg(target_os = "macos")]
 const RENDERER_HELPER: &str = "tarn Helper (Renderer)";
 
@@ -566,13 +387,13 @@ const RENDERER_HELPER: &str = "tarn Helper (Renderer)";
 /// page runs in.
 #[cfg(target_os = "macos")]
 pub fn renderer_helper(executable: &Path) -> bool {
-    executable.file_name().is_some_and(|name| name == RENDERER_HELPER)
+    executable.file_name().is_some_and(|name| name.eq_ignore_ascii_case(RENDERER_HELPER))
         && frameworks().is_some_and(|own| executable.canonicalize().is_ok_and(|p| p.starts_with(own)))
 }
 
 /// Whether `pid` is another running process of this bundle (a Chromium helper).
 #[cfg(target_os = "macos")]
-pub(super) fn tarn_process(pid: u32) -> bool {
+pub(crate) fn tarn_process(pid: u32) -> bool {
     unsafe extern "C" {
         fn proc_pidpath(pid: std::ffi::c_int, buffer: *mut c_void, size: u32) -> std::ffi::c_int;
     }
@@ -622,10 +443,11 @@ fn start(root: &Path) -> bool {
         .create(root)
         .and_then(|()| root.canonicalize())
         .ok()
-        .filter(|root| write_preferences(&root.join("Default")))
+        .filter(|root| launch::lock_profile(&root.join("Default")))
     else {
         return false;
     };
+    launch::drop_usage_records(&root);
     let args = args::Args::new();
     let settings = Settings {
         no_sandbox: 0,
@@ -646,21 +468,6 @@ fn start(root: &Path) -> bool {
     true
 }
 
-wrap_completion_callback! {
-    struct Ignored;
-
-    impl CompletionCallback {
-        fn on_complete(&self) {}
-    }
-}
-
-/// A completion callback for calls whose end Tarn does not wait for. CEF's `clear_http_cache`,
-/// `clear_http_auth_credentials` and `close_all_connections` bind their callback into the network
-/// service's reply without a null check, so `None` crashes the browser process once it arrives.
-pub(crate) fn ignored() -> CompletionCallback {
-    Ignored::new()
-}
-
 /// Runs `job` from the main queue, outside CEF's message loop: a browser created inside a CEF
 /// task or context callback never starts navigating (and one created from a context callback
 /// crashed in `add_child_view`).
@@ -674,7 +481,7 @@ pub(crate) use super::pump_windows::after;
 /// Runs `job` on the main queue after `delay`; `job` need not be `Send`, so the caller must be on
 /// the main thread too.
 #[cfg(target_os = "macos")]
-pub(crate) fn after(delay: Duration, job: impl FnOnce() + 'static) {
+pub fn after(delay: Duration, job: impl FnOnce() + 'static) {
     assert!(objc2::MainThreadMarker::new().is_some(), "runtime::after called off the main thread");
     extern "C" fn run(context: *mut c_void) {
         // SAFETY: `context` is the box leaked below, passed to this function exactly once.
@@ -725,7 +532,7 @@ pub(crate) fn with_store_context(key: String, shield: String, cache: Option<Path
         }
         let existing = CONTEXTS.with_borrow(|c| c.get(&key).cloned());
         let context = existing.or_else(|| {
-            if cache.as_deref().is_some_and(|dir| !write_preferences(dir)) {
+            if cache.as_deref().is_some_and(|dir| !launch::lock_profile(dir)) {
                 return None;
             }
             let settings = RequestContextSettings {
@@ -794,7 +601,7 @@ pub fn shutdown() {
 
 /// Whether AppKit is dispatching an event right now, so `NSApp.currentEvent` is the one being handled.
 #[cfg(target_os = "macos")]
-pub(super) fn in_send_event() -> bool {
+pub(crate) fn in_send_event() -> bool {
     HANDLING_SEND_EVENT.get()
 }
 
@@ -815,8 +622,9 @@ type SendEvent = unsafe extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject);
 extern "C-unwind" fn send_event(this: &AnyObject, cmd: Sel, event: *mut AnyObject) {
     let was = HANDLING_SEND_EVENT.replace(true);
     if let Some(imp) = NSAPP_SEND_EVENT.get() {
-        // SAFETY: the IMP is NSApplication's own sendEvent:, called as the `super` of the method
-        // this module adds to GPUI's subclass, with the receiver and arguments it was given.
+        // SAFETY: the IMP is the `sendEvent:` the application class had before this module wrapped
+        // it (NSApplication's own for GPUI's subclass, Rune's for the Rune shell), called with the
+        // receiver and arguments it was given.
         unsafe { std::mem::transmute::<Imp, SendEvent>(*imp)(this, cmd, event) };
     }
     HANDLING_SEND_EVENT.set(was);
@@ -826,13 +634,34 @@ extern "C-unwind" fn send_event(this: &AnyObject, cmd: Sel, event: *mut AnyObjec
 /// object, so the methods and protocols are added to its class at run time.
 #[cfg(target_os = "macos")]
 fn adopt_cef_protocols() -> bool {
-    let (Some(nsapp), Some(gpui)) = (AnyClass::get(c"NSApplication"), AnyClass::get(c"GPUIApplication")) else { return false };
-    let Some(super_send) = nsapp.instance_method(sel!(sendEvent:)) else { return false };
-    NSAPP_SEND_EVENT.get_or_init(|| super_send.implementation());
-    let class = gpui as *const AnyClass as *mut AnyClass;
+    AnyClass::get(c"GPUIApplication").is_some_and(adopt_cef_protocols_on)
+}
+
+/// As `adopt_cef_protocols`, for the class of the running application object, whichever shell
+/// made it (the Rune shell's is `NSApplication` itself, whose `sendEvent:` Rune already wraps).
+#[cfg(target_os = "macos")]
+pub(crate) fn adopt_app_protocols() -> bool {
+    let Some(mtm) = objc2::MainThreadMarker::new() else { return false };
+    let app = objc2_app_kit::NSApplication::sharedApplication(mtm);
+    let app: &AnyObject = &app;
+    adopt_cef_protocols_on(app.class())
+}
+
+#[cfg(target_os = "macos")]
+fn adopt_cef_protocols_on(class: &AnyClass) -> bool {
+    if NSAPP_SEND_EVENT.get().is_some() {
+        return true;
+    }
+    let Some(current) = class.instance_method(sel!(sendEvent:)) else { return false };
+    NSAPP_SEND_EVENT.get_or_init(|| current.implementation());
+    let class = class as *const AnyClass as *mut AnyClass;
     let bool_encoding = <Bool as objc2::Encode>::ENCODING.to_string();
     let (Ok(is_handling), Ok(set_handling)) = (CString::new(format!("{bool_encoding}@:")), CString::new(format!("v@:{bool_encoding}"))) else {
         return false;
+    };
+    let ours = |f: extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject)| {
+        // SAFETY: `f` has the `void (id, SEL, id)` signature of `sendEvent:`.
+        unsafe { std::mem::transmute::<extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject), Imp>(f) }
     };
     // SAFETY: `class` is a registered class; each IMP has the signature its type encoding states.
     let added = unsafe {
@@ -849,13 +678,16 @@ fn adopt_cef_protocols() -> bool {
                 std::mem::transmute::<extern "C-unwind" fn(&AnyObject, Sel, Bool), Imp>(set_handling_send_event),
                 set_handling.as_ptr(),
             ),
-            ffi::class_addMethod(
-                class,
-                sel!(sendEvent:),
-                std::mem::transmute::<extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject), Imp>(send_event),
-                c"v@:@".as_ptr(),
-            ),
         ]
+    };
+    // A subclass gets its own `sendEvent:` calling the inherited one; a class that defines it
+    // (Rune's `NSApplication`) has it replaced, calling the implementation it had.
+    // SAFETY: `class` is a registered class and `send_event` has the signature `v@:@` states.
+    let wrapped = unsafe {
+        ffi::class_addMethod(class, sel!(sendEvent:), ours(send_event), c"v@:@".as_ptr()).as_bool() || {
+            ffi::class_replaceMethod(class, sel!(sendEvent:), ours(send_event), c"v@:@".as_ptr());
+            true
+        }
     };
     let protocols: [&CStr; 2] = [c"CrAppProtocol", c"CrAppControlProtocol"];
     for name in protocols {
@@ -863,7 +695,7 @@ fn adopt_cef_protocols() -> bool {
         // SAFETY: both are live runtime objects.
         unsafe { ffi::class_addProtocol(class, protocol) };
     }
-    added.iter().all(|b| b.as_bool())
+    wrapped && added.iter().all(|b| b.as_bool())
 }
 
 #[cfg(target_os = "macos")]
@@ -942,24 +774,8 @@ fn schedule(delay_ns: i64, work: extern "C" fn(*mut c_void)) {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        HEARTBEAT_HZ, IDLE_HEARTBEAT_HZ, IN_USE, LOCKED, REFUSED, RESTING_PUMP_MS, SWITCHES, disabled_features, heartbeat_hz, lock_preferences, pump_delay_ms,
-        write_preferences,
-    };
+    use super::{HEARTBEAT_HZ, IDLE_HEARTBEAT_HZ, IN_USE, RESTING_PUMP_MS, heartbeat_hz, pump_delay_ms};
     use std::time::Duration;
-
-    #[test]
-    fn requests_to_google_stay_off_unless_allowed_and_cef_keeps_its_own_features() {
-        let off = disabled_features("CefOwn", false);
-        assert!(off.starts_with("CefOwn,"), "{off}");
-        assert!(off.split(',').any(|f| f == "NetworkTimeServiceQuerying"));
-        assert!(off.split(',').any(|f| f == "AimServerRequestOnStartupEnabled"));
-        for feature in ["AutofillServerCommunication", "TranslateRankerQuery", "TranslateRankerEnforcement"] {
-            assert!([&off, &disabled_features("", true)].iter().all(|list| list.split(',').any(|f| f == feature)), "{feature}");
-        }
-        let time_only = disabled_features("", true);
-        assert!(!time_only.contains("NetworkTime") && time_only.contains("AimServerRequestOnStartupEnabled") && !time_only.starts_with(','));
-    }
 
     #[test]
     fn a_page_keeps_the_full_pace_only_while_the_computer_is_in_use() {
@@ -994,59 +810,5 @@ mod tests {
         assert!(!super::tarn_process(other.id()), "another program");
         other.kill().ok();
         other.wait().ok();
-    }
-
-    #[test]
-    fn tarn_never_adds_a_switch_it_refuses() {
-        assert!(SWITCHES.iter().all(|switch| !REFUSED.contains(switch)));
-        assert!(REFUSED.iter().all(|switch| !switch.starts_with('-') && *switch == switch.to_ascii_lowercase()));
-    }
-
-    #[test]
-    fn chromes_own_extension_system_stays_off() {
-        assert!(SWITCHES.contains(&"disable-extensions"), "Tarn's runtime must stay the only extension runtime in Chromium tabs (S18)");
-    }
-
-    fn parsed(s: &str) -> serde_json::Value {
-        serde_json::from_str(&lock_preferences(s)).unwrap()
-    }
-
-    #[test]
-    fn locked_preferences_are_set_and_others_kept() {
-        let all = parsed("");
-        for (path, value) in LOCKED {
-            let got = path.split('.').fold(&all, |node, key| &node[key]);
-            assert_eq!(got, value, "{path}");
-        }
-        assert_eq!(all["ssl"]["error_override_allowed"], false);
-        assert_eq!(all["download_bubble"]["partial_view_enabled"], false);
-        assert_eq!((&all["autofill"]["profile_enabled"], &all["autofill"]["credit_card_enabled"]), (&false.into(), &false.into()));
-        assert_eq!((&all["safebrowsing"]["enabled"], &all["alternate_error_pages"]["enabled"]), (&false.into(), &false.into()));
-        assert_eq!(parsed(r#"{"profile":{"default_content_setting_values":7}}"#)["profile"]["default_content_setting_values"]["usb_guard"], 2);
-        assert_eq!(parsed("")["profile"]["cookie_controls_mode"], 1);
-        let kept = parsed(r#"{"profile":{"cookie_controls_mode":2,"name":"x"},"other":true}"#);
-        assert_eq!(kept["profile"]["cookie_controls_mode"], 1);
-        assert_eq!((kept["profile"]["name"].as_str(), kept["other"].as_bool()), (Some("x"), Some(true)));
-        for broken in ["not json", "[]", r#"{"profile":3}"#, "{\"profile\":{"] {
-            assert_eq!(parsed(broken)["profile"]["cookie_controls_mode"], 1, "{broken}");
-        }
-    }
-
-    #[test]
-    fn preferences_are_written_privately_and_replaced_whole() {
-        let dir = tempfile::tempdir().unwrap();
-        let profile = dir.path().join("Default");
-        assert!(write_preferences(&profile));
-        let file = profile.join("Preferences");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
-            assert_eq!(std::fs::metadata(&profile).unwrap().permissions().mode() & 0o777, 0o700);
-        }
-        std::fs::write(&file, "{\"profile\":{").unwrap();
-        assert!(write_preferences(&profile));
-        assert!(std::fs::read_to_string(&file).unwrap().contains("\"cookie_controls_mode\":1"));
-        assert!(!profile.join("Preferences.tarn").exists());
     }
 }

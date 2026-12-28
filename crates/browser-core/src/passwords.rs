@@ -46,7 +46,36 @@ pub fn vault(store: &Store, id: Id, create: bool) -> Option<String> {
     canonical(&token).then_some(token)
 }
 
+/// The numbers the picker is drawn with: fill, text, quiet text, accent and highlight in sRGB, each laid
+/// over the fill, then the corner radius and the two text sizes.
+pub fn picker_look(colours: [[f32; 4]; 5], sizes: [f32; 3]) -> [f32; 18] {
+    let mut look = [0.; 18];
+    for (slot, [r, g, b, a]) in look.as_chunks_mut::<3>().0.iter_mut().zip(colours) {
+        let over = |ix: usize, c: f32| c * a + colours[0][ix] * (1. - a);
+        *slot = [over(0, r), over(1, g), over(2, b)];
+    }
+    look[15..].copy_from_slice(&sizes);
+    look
+}
+
 impl<D: WebsiteData> Core<D> {
+    /// What Settings offers for a profile's saved logins: nothing, or their list and whether an import too.
+    pub fn manages_logins(&self, private: bool, id: Id) -> Option<bool> {
+        self.disk.profile(id).ok().filter(|p| !private && !p.is_private && !p.is_dev)?;
+        let on = AUTOFILL.on(&self.disk);
+        (on || vault(&self.disk, id, false).is_some()).then(|| on && self.import_target(false, id).is_ok())
+    }
+
+    /// The vault Settings opens to list its logins, or to import into while it takes new ones.
+    pub fn managed_vault(&self, id: Id, import: bool) -> Option<String> {
+        vault(&self.disk, id, AUTOFILL.on(&self.disk)).filter(|vault| !import || self.takes_logins(vault))
+    }
+
+    /// Whether logins may be written into `vault` from Settings now. An import asks before each one.
+    pub fn takes_logins(&self, vault: &str) -> bool {
+        AUTOFILL.on(&self.disk) && self.imports_logins(vault)
+    }
+
     /// Whether logins may be imported into `vault`, by the rule of every import (`import_target`).
     pub fn imports_logins(&self, vault: &str) -> bool {
         let owns = |id| self.disk.password_vault(id).is_ok_and(|token| token.as_deref() == Some(vault));
@@ -60,6 +89,13 @@ fn canonical(token: &str) -> bool {
 
 pub fn retired(store: &Store) -> Vec<String> {
     store.retired_password_vaults().unwrap_or_default().into_iter().filter(|token| canonical(token)).collect()
+}
+
+/// Drops the retry record of each vault `delete` removed; the others are tried again at the next launch.
+pub fn purge(store: &Store, vaults: &[String], delete: impl Fn(&str) -> bool) {
+    for vault in vaults.iter().filter(|vault| delete(vault)) {
+        store.forget_retired_password_vault(vault).ok();
+    }
 }
 
 #[cfg(test)]
@@ -124,6 +160,53 @@ mod tests {
         assert!(!core.imports_logins(&lockdown_vault) && !core.imports_logins(&sharing_vault), "Lockdown chosen while the file was picked");
         core.disk.reset_profile(normal, "Home").unwrap();
         assert!(!core.imports_logins(&normal_vault), "a retired vault");
+    }
+
+    #[test]
+    fn settings_lists_logins_while_on_or_saved_and_imports_only_while_on_and_below_lockdown() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = crate::TestCore::open(dir.path(), false);
+        let id = core.disk.profiles().unwrap()[0].id;
+        let dev = crate::profiles::dev_space(&core.disk, "dev").unwrap().profile_id;
+        assert_eq!((core.manages_logins(false, id), core.managed_vault(id, false)), (None, None), "off and nothing saved");
+        AUTOFILL.set(&core.disk, true);
+        assert_eq!((core.manages_logins(false, id), core.manages_logins(true, id), core.manages_logins(false, dev)), (Some(true), None, None));
+        let own = core.managed_vault(id, true).unwrap();
+        assert!(core.takes_logins(&own) && !core.takes_logins("another"));
+        core.disk.set_profile_shield_level(id, ShieldLevel::Lockdown).unwrap();
+        assert_eq!((core.manages_logins(false, id), core.managed_vault(id, true)), (Some(false), None));
+        assert_eq!(core.managed_vault(id, false).as_deref(), Some(own.as_str()), "what was saved can still be deleted");
+        core.disk.set_profile_shield_level(id, ShieldLevel::Standard).unwrap();
+        AUTOFILL.set(&core.disk, false);
+        assert!(!core.takes_logins(&own), "switched off while an import runs");
+        assert_eq!((core.manages_logins(false, id), core.managed_vault(id, true)), (Some(false), None));
+        assert_eq!(core.managed_vault(id, false), Some(own));
+    }
+
+    #[test]
+    fn the_picker_is_drawn_in_opaque_colours() {
+        let fill = [0.2, 0.4, 0.6, 1.];
+        let look = picker_look([fill, [1., 1., 1., 1.], [1., 1., 1., 0.5], fill, [0., 0., 0., 0.]], [22., 13., 12.]);
+        assert_eq!(look[..6], [0.2, 0.4, 0.6, 1., 1., 1.]);
+        assert!(look[6..9].iter().zip([0.6, 0.7, 0.8]).all(|(got, want)| (got - want).abs() < 1e-6));
+        assert_eq!((&look[12..15], &look[15..]), (&fill[..3], &[22., 13., 12.][..]));
+    }
+
+    #[test]
+    fn a_vault_that_could_not_be_deleted_is_tried_again() {
+        let s = Store::open_in_memory().unwrap();
+        let [gone, kept, used] = ["a", "b", "c"].map(|n| s.create_profile(n, n, false).unwrap().id);
+        let [gone_vault, kept_vault, used_vault] = [gone, kept, used].map(|id| vault(&s, id, true).unwrap());
+        s.delete_profile(gone).unwrap();
+        s.delete_profile(kept).unwrap();
+        purge(&s, &retired(&s), |vault| {
+            assert_ne!(vault, used_vault);
+            vault == gone_vault
+        });
+        assert_eq!(retired(&s), [kept_vault]);
+        purge(&s, &retired(&s), |_| true);
+        assert!(retired(&s).is_empty());
+        assert_eq!(vault(&s, used, false), Some(used_vault));
     }
 
     #[test]

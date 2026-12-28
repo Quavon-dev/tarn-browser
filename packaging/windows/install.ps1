@@ -84,6 +84,7 @@ function Install-Tarn {
     $setup = Get-Verified $SetupFile
     try {
         $process = Start-Process -FilePath $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru
+        if ($process.ExitCode -eq 7) { throw 'Quit Tarn, then run this again.' }
         if ($process.ExitCode -ne 0) { throw "The Tarn installer stopped with exit code $($process.ExitCode)." }
     } finally {
         Remove-Item -LiteralPath $setup -Force -ErrorAction SilentlyContinue

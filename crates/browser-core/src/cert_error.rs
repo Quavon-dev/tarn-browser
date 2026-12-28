@@ -27,7 +27,7 @@ pub struct CertError {
     pub chain: Vec<Vec<u8>>,
 }
 
-/// How far the user went on the page: the way through sits under Details and needs a confirmation
+/// How far the user went on the page: Details lists the certificate, and the way through under it needs a confirmation
 /// (AGENTS.md hard rule 7, "Certificate exceptions").
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Step {
@@ -42,27 +42,21 @@ pub enum Step {
 pub struct CertPage {
     pub error: CertError,
     pub step: Step,
-    /// The certificate viewer is open.
-    pub viewer: bool,
 }
 
 impl CertPage {
     pub fn new(error: CertError) -> Self {
-        CertPage { error, step: Step::Summary, viewer: false }
+        CertPage { error, step: Step::Summary }
     }
 
-    /// Moves to `step`; a page that may not offer a way through stays on its summary.
     pub fn go(&mut self, step: Step, may_continue: bool) {
-        self.step = if may_continue { step } else { Step::Summary };
+        self.step = step;
+        self.step = self.shown(may_continue);
     }
 
-    /// The step to draw: the summary wherever the way through is not offered.
+    /// The step to draw: never the confirmation where the way through is not offered.
     pub fn shown(&self, may_continue: bool) -> Step {
-        if may_continue { self.step } else { Step::Summary }
-    }
-
-    pub fn toggle_viewer(&mut self) {
-        self.viewer = !self.viewer;
+        if self.step == Step::Confirm && !may_continue { Step::Details } else { self.step }
     }
 
     /// The exception Trust Certificate keeps: only from the confirmation, and only where the page
@@ -149,7 +143,8 @@ impl CertError {
         }
     }
 
-    pub const WARNING: &'static str = "Someone on the network may be pretending to be this site to read what you send, such as passwords. A device on your own network, such as a router or server, often uses a certificate like this.";
+    pub const WARNING: &'static str =
+        "Someone may be pretending to be this site to read what you send, such as passwords. Your own router or server often uses a certificate like this.";
 
     pub fn continue_label(&self) -> String {
         format!("Continue to {}…", self.site())
@@ -158,7 +153,7 @@ impl CertError {
     /// The text of the confirmation before an exception is kept.
     pub fn confirm_message(&self) -> String {
         format!(
-            "Tarn will trust this certificate for {} in this profile and open the site without asking again. Only do this for a site you control or know, such as a device on your own network. You can remove it in Settings › Protection › Sites.",
+            "The connection to {} may be intercepted by someone who reads what you send. Trust it only for a site you control or know, such as a device on your own network. It then opens without asking again; you can remove it in Settings › Protection › Sites.",
             self.site()
         )
     }
@@ -325,13 +320,14 @@ mod tests {
         assert_eq!(page.trusted(false, ShieldLevel::Standard), error(Problem::Untrusted).exception());
         assert_eq!(page.trusted(true, ShieldLevel::Standard), None, "never in a private space");
         assert_eq!(page.trusted(false, ShieldLevel::Lockdown), None, "never at Lockdown");
-        assert_eq!(page.shown(false), Step::Summary);
+        assert_eq!(page.shown(false), Step::Details);
         page.go(Step::Confirm, false);
-        assert_eq!(page.step, Step::Summary);
+        assert_eq!(page.step, Step::Details);
         let mut revoked = CertPage { step: Step::Confirm, ..CertPage::new(error(Problem::Revoked)) };
         assert_eq!(revoked.trusted(false, ShieldLevel::Standard), None);
-        revoked.toggle_viewer();
-        assert!(revoked.viewer);
+        assert_eq!(revoked.shown(false), Step::Details, "a revoked certificate can be read, never trusted");
+        revoked.go(Step::Summary, false);
+        assert_eq!(revoked.step, Step::Summary);
     }
 
     #[test]

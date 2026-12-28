@@ -2,7 +2,7 @@
 
 "Tarn", the Tarn logo and the original Tarn logo (`crates/ui/brand/mark.svg`,
 `crates/ui/brand/mark-original.svg`, `mobile/app/assets/brand/mark.svg`,
-`mobile/app/assets/brand/mark-original.svg`) and the Tarn app icons (`packaging/Tarn.icns`,
+`mobile/app/assets/brand/mark-original.svg`) and the Tarn app icons (`packaging/AppIcon.icon`, `packaging/Tarn.icns`,
 `packaging/Tarn-original.icns`, `packaging/windows/tarn.ico`, `packaging/windows/tarn-original.ico`,
 `mobile/app/assets/brand/icon.png`, `mobile/app/assets/brand/icon-original.png`,
 `mobile/android/host/src/main/res/drawable-nodpi/ic_launcher_art.png`,

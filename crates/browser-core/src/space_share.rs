@@ -29,7 +29,7 @@ const MANY: u32 = 2;
 const MAX_SPACES: usize = 100;
 /// Local spaces an update dialog names before it counts the rest.
 const MAX_NAMED: usize = 5;
-const MAX_FILE: usize = 1024 * 1024;
+pub const MAX_FILE: usize = 1024 * 1024;
 /// Folders and pinned tabs together.
 const MAX_ITEMS: usize = 2_000;
 const MAX_DEPTH: usize = 8;
@@ -119,7 +119,7 @@ impl Shared {
     }
 }
 
-fn plural(n: usize, one: &str) -> String {
+pub fn plural(n: usize, one: &str) -> String {
     if n == 1 { format!("1 {one}") } else { format!("{n} {one}s") }
 }
 

@@ -104,8 +104,8 @@ first.
 ## Dependency and code scanning
 
 Every pull request is checked by `cargo deny` (known vulnerabilities in RustSec, yanked crates,
-licences, sources) on every Cargo workspace, by CodeQL (Rust, Java/Kotlin, GitHub Actions), by
-Clippy with warnings as errors on every client, and zizmor reports workflow findings as code
+licences, sources) on every Cargo workspace, by CodeQL (Rust, Java/Kotlin, GitHub Actions; not
+the vendored Rune in `vendor/rune`, which like a crate from crates.io is not analysed), by Clippy with warnings as errors on every client, and zizmor reports workflow findings as code
 scanning alerts. `main` takes no change while a required check fails: every job of `ci.yml`
 (formatting, Clippy and tests of the shared crates and of every client, `deny` for `cargo deny` on
 every workspace, `coverage`, and `dco`) and CodeQL; nor while a review conversation is unresolved.

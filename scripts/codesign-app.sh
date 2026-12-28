@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Signs a Tarn.app that scripts/bundle.sh built, inside out, with TARN_SIGN_IDENTITY: hardened
 # runtime and a secure timestamp on every binary, the JIT entitlements on the GPU and renderer
-# helpers, camera and microphone on the plain helper and the app, calendars on the app only
+# helpers, camera and microphone on the plain helper and the app, calendars and location on the app only
 # (scripts/check-entitlements.sh).
 set -euo pipefail
 
@@ -31,7 +31,7 @@ for flavor in "" " (GPU)" " (Renderer)" " (Plugin)" " (Alerts)"; do
   esac
 done
 sign "$app/Contents/MacOS/tarn-cli-bridge"
-# Sites the user allows may use the camera and microphone (WebKit captures in the app's process);
+# Sites the user allows may use the camera, microphone (WebKit captures in the app's process) and location;
 # the sidebar calendar reads EventKit once the user turns it on.
 sign --entitlements "$root/packaging/Tarn.entitlements" "$app"
 codesign --verify --deep --strict "$app"

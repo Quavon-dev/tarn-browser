@@ -6,7 +6,8 @@
 //! them itself. One from a host on the malware list gets no path until the user keeps it.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::VecDeque;
+use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasher, RandomState};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -25,12 +26,17 @@ const PROGRESS_INTERVAL: Duration = Duration::from_millis(500);
 
 struct Download {
     id: u64,
+    tab: u64,
     sink: Rc<dyn Fn(Event)>,
     path: PathBuf,
     url: Option<Url>,
+    /// Where Try Again may load it from (`downloads::retry_url`).
+    retry: Option<Url>,
     started: SystemTime,
     /// Chromium's handle for pausing, resuming and cancelling; known from its first report.
     control: Option<DownloadItemCallback>,
+    /// Stopped by Tarn, maybe before there was a handle to do it with.
+    cancelled: bool,
     done: u64,
     total: Option<u64>,
     paused: bool,
@@ -39,14 +45,16 @@ struct Download {
 
 impl Download {
     fn progress(&self) -> Event {
-        Event::DownloadProgress { id: self.id, path: self.path.clone(), done: self.done, total: self.total, paused: self.paused }
+        Event::DownloadProgress { id: self.id, retry: self.retry.clone(), path: self.path.clone(), done: self.done, total: self.total, paused: self.paused }
     }
 }
 
 /// A download waiting at the malware prompt; dropping `callback` unanswered cancels it.
 struct Held {
+    tab: u64,
     sink: Rc<dyn Fn(Event)>,
     url: Option<Url>,
+    retry: Option<Url>,
     name: String,
     callback: BeforeDownloadCallback,
     control: Option<DownloadItemCallback>,
@@ -55,10 +63,13 @@ struct Held {
 
 /// The tab a download starts in, which asks about one from a host on the malware list.
 pub(crate) struct Asker {
+    pub tab: u64,
     pub sink: Rc<dyn Fn(Event)>,
     pub silenced: Rc<Cell<bool>>,
     pub profile: String,
     pub page: Option<Url>,
+    /// The method of the download's request, empty where Chromium did not say.
+    pub method: &'static str,
 }
 
 /// The URLs frames inside each tab's pages navigated to or asked to download: CEF does not say
@@ -186,6 +197,13 @@ pub(crate) fn shell_redirect(tab: u64, https_only: bool, spelled: &str, url: &Ur
 /// Where a shell download's refused redirect is sent: not http or https, so no hop allows it.
 pub(crate) const REFUSED_HOP: &str = "tarn-refused:redirect";
 
+pub(crate) const REDIRECT_REFUSED: &str = "The download was redirected to an address it may not reach, so it was stopped.";
+
+/// Why an interrupted download stopped, `url` being the last address it was sent to.
+fn why_stopped(url: &str, reason: i32) -> &'static str {
+    if url == REFUSED_HOP { REDIRECT_REFUSED } else { crate::downloads::interrupted(reason) }
+}
+
 /// From any thread, for the request filter: whether the shell download of `tab` that started at
 /// `first` may load `spelled`, its request or a redirect, whose site the shell judged `site`.
 pub(crate) fn shell_hop_allowed(tab: u64, https_only: bool, first: &str, spelled: &str, url: &Url, site: Option<crate::nav_policy::Site>) -> bool {
@@ -226,6 +244,10 @@ pub(crate) struct Asked {
 const ENDED_KEPT: usize = 16;
 
 impl Asked {
+    pub(crate) fn any(&self) -> bool {
+        !(self.live.is_empty() && self.ended.is_empty())
+    }
+
     pub(crate) fn insert(&mut self, item: u32) {
         self.live.insert(item);
     }
@@ -281,9 +303,20 @@ thread_local! {
     static DOWNLOADS: RefCell<HashMap<Key, Download>> = RefCell::new(HashMap::new());
     static HELD: RefCell<HashMap<Key, Held>> = RefCell::new(HashMap::new());
     static SORTED: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
+    static SORT_ALL: Cell<bool> = const { Cell::new(false) };
 }
 
-fn active(store: &str) -> usize {
+/// Whether the store with this key, a private or Lockdown one, keeps nothing on disk.
+pub(crate) fn in_memory(store: &str) -> bool {
+    store.starts_with("e:")
+}
+
+/// Whether a download that began in tab `tab` is saved now, or paused, or about to be.
+pub(crate) fn saving(tab: u64) -> bool {
+    DOWNLOADS.with_borrow(|d| d.values().any(|d| d.tab == tab))
+}
+
+pub(crate) fn active(store: &str) -> usize {
     DOWNLOADS.with_borrow(|d| d.keys().filter(|(s, _)| s == store).count())
 }
 
@@ -292,8 +325,19 @@ fn report(sink: &Rc<dyn Fn(Event)>, store: &str) {
 }
 
 /// New downloads of `store` go into a Downloads subfolder by type.
+#[cfg(any(target_os = "macos", windows))]
 pub(crate) fn set_sort(store: &str, on: bool) {
     SORTED.with_borrow_mut(|s| if on { s.insert(store.to_owned()) } else { s.remove(store) });
+}
+
+/// As `set_sort`, for the stores of every profile.
+pub(crate) fn set_sort_all(on: bool) {
+    SORT_ALL.set(on);
+}
+
+fn save_dir(store: &str, name: &str, downloads: PathBuf) -> PathBuf {
+    let sort = SORT_ALL.get() || SORTED.with_borrow(|s| s.contains(store));
+    sort.then(|| folder_for(name)).flatten().and_then(|f| sorted_dir(&downloads, f)).unwrap_or(downloads)
 }
 
 /// Chooses where a new download goes and starts it there without a dialog, sorted by type when the
@@ -319,10 +363,13 @@ pub(crate) fn begin(
         let _ = u.set_password(None);
         u
     });
+    let retry = crate::downloads::retry_url(tab.method, url.as_ref());
     let key = (store.to_owned(), item.id());
-    let Some(from) = flagged else { return start(sink, key, url, &name, callback, None, requested) };
+    let Some(from) = flagged else { return start(sink, (key, tab.tab), (url, retry), &name, callback, None, requested) };
     let Some(origin) = serialized_origin(&from).filter(|_| !tab.silenced.get()) else { return };
-    HELD.with_borrow_mut(|h| h.insert(key.clone(), Held { sink, url, name: name.clone(), callback: callback.clone(), control: None, requested }));
+    HELD.with_borrow_mut(|h| {
+        h.insert(key.clone(), Held { tab: tab.tab, sink, url, retry, name: name.clone(), callback: callback.clone(), control: None, requested })
+    });
     let reply: Answer = Box::new(move |answer: Option<_>| decide(key, answer.is_some()));
     let kind = PromptKind::MaliciousDownload { file: name };
     (tab.sink)(Event::Prompt(Prompt::answered(origin, None, false, malware_warning(&from), kind, reply, tab.silenced)));
@@ -333,7 +380,7 @@ fn decide(key: Key, keep: bool) {
     let Some(held) = HELD.with_borrow_mut(|h| h.remove(&key)) else { return };
     if keep {
         let control = held.control.clone();
-        start(held.sink, key, held.url, &held.name, &held.callback, held.control, held.requested);
+        start(held.sink, (key, held.tab), (held.url, held.retry), &held.name, &held.callback, held.control, held.requested);
         if let Some(control) = control {
             control.resume();
         }
@@ -344,8 +391,8 @@ fn decide(key: Key, keep: bool) {
 
 fn start(
     sink: Rc<dyn Fn(Event)>,
-    key: Key,
-    url: Option<Url>,
+    (key, tab): (Key, u64),
+    (url, retry): (Option<Url>, Option<Url>),
     name: &str,
     callback: &BeforeDownloadCallback,
     control: Option<DownloadItemCallback>,
@@ -355,17 +402,18 @@ fn start(
         sink(Event::DownloadFailed { id: None, message: "Tarn could not find the Downloads folder.".into() });
         return;
     };
-    let sort = SORTED.with_borrow(|s| s.contains(&key.0));
-    let dir = sort.then(|| folder_for(name)).flatten().and_then(|f| sorted_dir(&downloads, f)).unwrap_or(downloads);
-    let path = reserve(&dir, name);
+    let path = reserve(&save_dir(&key.0, name, downloads), name);
     let id = crate::downloads::next_id();
     let download = Download {
         id,
+        tab,
         sink: sink.clone(),
         path: path.clone(),
         url,
+        retry,
         started: SystemTime::now(),
         control,
+        cancelled: false,
         done: 0,
         total: None,
         paused: false,
@@ -407,7 +455,10 @@ pub(crate) fn update(store: &str, item: &DownloadItem, callback: Option<&mut Dow
                     callback.cancel();
                 }
                 if let Some(held) = gone {
-                    (held.sink)(Event::DownloadFailed { id: None, message: format!("{} did not finish.", held.name) });
+                    (held.sink)(Event::DownloadFailed {
+                        id: None,
+                        message: format!("{}: {}", held.name, why_stopped(&CefString::from(&item.url()).to_string(), item.interrupt_reason().get_raw() as _)),
+                    });
                 }
             }
         }
@@ -436,6 +487,9 @@ pub(crate) fn update(store: &str, item: &DownloadItem, callback: Option<&mut Dow
         if let Some((sink, event)) = progress {
             sink(event);
         }
+        if let Some(id) = DOWNLOADS.with_borrow(|d| d.get(&key).filter(|d| d.cancelled).map(|d| d.id)) {
+            cancel(store, id);
+        }
         return;
     }
     let Some(download) = DOWNLOADS.with_borrow_mut(|d| d.remove(&key)) else { return };
@@ -443,16 +497,44 @@ pub(crate) fn update(store: &str, item: &DownloadItem, callback: Option<&mut Dow
     release(&download.path);
     if complete {
         let path = Some(PathBuf::from(CefString::from(&item.full_path()).to_string())).filter(|p| !p.as_os_str().is_empty()).unwrap_or(download.path);
-        // macOS runs Chromium only for a persistent profile; Windows names private stores "p:…".
-        let persistent = cfg!(target_os = "macos") || store.starts_with("p:");
-        let quarantined = mark_of_the_web(&path, url.as_ref().filter(|_| persistent));
+        let quarantined = mark_of_the_web(&path, url.as_ref().filter(|_| !in_memory(store)));
         sink(Event::DownloadFinished { id, url, path, started, quarantined });
     } else if item.is_canceled() == 1 && !interrupted {
         sink(Event::DownloadCancelled(id));
     } else {
-        sink(Event::DownloadFailed { id: Some(id), message: "The download did not finish.".into() });
+        sink(Event::DownloadFailed {
+            id: Some(id),
+            message: why_stopped(&CefString::from(&item.url()).to_string(), item.interrupt_reason().get_raw() as _).into(),
+        });
     }
     report(&sink, store);
+}
+
+/// Whether Chromium asks again for a download that is being saved: it lost the connection and tries
+/// by itself to go on. Taken as new, it would get a second file and its first entry would never end,
+/// so it ends as failed and the caller refuses it.
+pub(crate) fn resumed(store: &str, item: &DownloadItem) -> bool {
+    let Some(download) = DOWNLOADS.with_borrow_mut(|d| d.remove(&(store.to_owned(), item.id()))) else { return false };
+    lose(store, download);
+    true
+}
+
+/// Fails the downloads of closed tab `tab`: Chromium ends them with the tab, without a word.
+pub(crate) fn closed(tab: u64) {
+    let lost: Vec<(Key, Download)> = DOWNLOADS.with_borrow_mut(|d| d.extract_if(|_, d| d.tab == tab).collect());
+    for ((store, _), download) in lost {
+        if let Some(control) = &download.control {
+            control.cancel();
+        }
+        lose(&store, download);
+    }
+}
+
+fn lose(store: &str, download: Download) {
+    release(&download.path);
+    let lost = DownloadInterruptReason::NETWORK_FAILED.get_raw() as _;
+    (download.sink)(Event::DownloadFailed { id: Some(download.id), message: crate::downloads::interrupted(lost).into() });
+    report(&download.sink, store);
 }
 
 fn control(store: &str, id: u64, act: impl FnOnce(&DownloadItemCallback)) {
@@ -460,6 +542,11 @@ fn control(store: &str, id: u64, act: impl FnOnce(&DownloadItemCallback)) {
     if let Some(control) = found {
         act(&control);
     }
+}
+
+/// The store of the running download `id`, which is unique across stores.
+pub(crate) fn store_of(id: u64) -> Option<String> {
+    DOWNLOADS.with_borrow(|d| d.iter().find(|(_, dl)| dl.id == id).map(|((store, _), _)| store.clone()))
 }
 
 /// `id` is from `Event::DownloadProgress`.
@@ -472,6 +559,7 @@ pub(crate) fn resume(store: &str, id: u64) {
 }
 
 pub(crate) fn cancel(store: &str, id: u64) {
+    DOWNLOADS.with_borrow_mut(|d| d.iter_mut().filter(|((s, _), dl)| s == store && dl.id == id).for_each(|(_, dl)| dl.cancelled = true));
     control(store, id, |c| c.cancel());
 }
 
@@ -480,10 +568,22 @@ pub(crate) fn cancel(store: &str, id: u64) {
 pub(crate) fn quit(store: &str) {
     let held: Vec<Held> = HELD.with_borrow_mut(|h| h.extract_if(|(s, _), _| s == store).map(|(_, held)| held).collect());
     let mut controls: Vec<DownloadItemCallback> = held.into_iter().filter_map(|h| h.control).collect();
-    controls.extend(DOWNLOADS.with_borrow(|d| d.iter().filter(|((s, _), _)| s == store).filter_map(|(_, dl)| dl.control.clone()).collect::<Vec<_>>()));
+    DOWNLOADS.with_borrow_mut(|d| {
+        for (_, download) in d.iter_mut().filter(|((s, _), _)| s == store) {
+            download.cancelled = true;
+            controls.extend(download.control.clone());
+        }
+    });
     for control in controls {
         control.cancel();
     }
+}
+
+/// `quit` for every store.
+pub(crate) fn quit_all() {
+    let mut stores: HashSet<String> = DOWNLOADS.with_borrow(|d| d.keys().map(|(s, _)| s.clone()).collect());
+    stores.extend(HELD.with_borrow(|h| h.keys().map(|(s, _)| s.clone()).collect::<Vec<_>>()));
+    stores.iter().for_each(|s| quit(s));
 }
 
 /// Quarantines the file as WebKit tabs do, and drops the `kMDItemWhereFroms` record Chromium
@@ -504,6 +604,22 @@ fn mark_of_the_web(path: &Path, from: Option<&Url>) -> bool {
     crate::delegates::quarantine(path, from.filter(|u| matches!(u.scheme(), "http" | "https")))
 }
 
+/// Names the address the file came from as Linux's freedesktop attribute, which file managers show;
+/// nothing on Linux warns before such a file opens. A private store or a page's own data has no
+/// address to name, so nothing is missing then.
+#[cfg(target_os = "linux")]
+fn mark_of_the_web(path: &Path, from: Option<&Url>) -> bool {
+    use std::ffi::{CString, c_char, c_int, c_void};
+    unsafe extern "C" {
+        fn setxattr(path: *const c_char, name: *const c_char, value: *const c_void, size: usize, flags: c_int) -> c_int;
+    }
+    let Some(source) = from.filter(|u| matches!(u.scheme(), "http" | "https")) else { return true };
+    let Ok(file) = CString::new(std::os::unix::ffi::OsStrExt::as_bytes(path.as_os_str())) else { return false };
+    let source = crate::view_policy::without_credentials(source.as_str());
+    // SAFETY: both names are NUL-terminated and `source` holds `len` bytes; all outlive the call.
+    unsafe { setxattr(file.as_ptr(), c"user.xdg.origin.url".as_ptr(), source.as_ptr().cast(), source.len(), 0) == 0 }
+}
+
 /// Writes the `Zone.Identifier` stream that makes Windows and SmartScreen treat the file as
 /// downloaded from the internet. Only a web source is named; private stores and other sources
 /// say `about:internet`, as Chromium does.
@@ -520,11 +636,57 @@ fn mark_of_the_web(path: &Path, from: Option<&Url>) -> bool {
 #[cfg(test)]
 mod frame_tests {
     use super::{
-        Asked, ENDED_KEPT, FRAME_LOADS_KEPT, REFUSED_HOP, SHELL_KEPT, forget_frames, from_inner_frame, inner_frame_request, shell_begun, shell_hop_allowed,
-        shell_item_began, shell_item_ended, shell_redirect, shell_request, shell_running, shell_started,
+        Asked, ENDED_KEPT, FRAME_LOADS_KEPT, REDIRECT_REFUSED, REFUSED_HOP, SHELL_KEPT, forget_frames, from_inner_frame, inner_frame_request, shell_begun,
+        shell_hop_allowed, shell_item_began, shell_item_ended, shell_redirect, shell_request, shell_running, shell_started, why_stopped,
     };
     use crate::nav_policy::Site;
     use url::Url;
+
+    #[test]
+    fn a_download_is_sorted_by_type_only_while_the_setting_is_on() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = |name| super::save_dir("p:sorted", name, root.path().to_owned());
+        assert_eq!(dir("a.png"), root.path());
+        super::set_sort_all(true);
+        assert_eq!(dir("a.png"), root.path().join("Images"));
+        assert_eq!(dir("a.unknown"), root.path(), "other types stay at the top");
+        super::set_sort_all(false);
+        assert_eq!(dir("a.png"), root.path());
+    }
+
+    #[test]
+    fn a_download_counts_and_can_be_cancelled_before_chromiums_first_report() {
+        let (tab, store) = (u64::MAX - 10, "p:unreported");
+        let failed = std::rc::Rc::new(super::Cell::new(0));
+        let told = failed.clone();
+        let sink: std::rc::Rc<dyn Fn(super::Event)> =
+            std::rc::Rc::new(move |e| told.set(told.get() + u32::from(matches!(e, super::Event::DownloadFailed { .. }))));
+        let download = |id| super::Download {
+            id,
+            tab,
+            sink: sink.clone(),
+            path: "/tmp/1.zip".into(),
+            url: None,
+            retry: None,
+            started: std::time::SystemTime::now(),
+            control: None,
+            cancelled: false,
+            done: 0,
+            total: None,
+            paused: false,
+            reported: std::time::Instant::now(),
+        };
+        let cancelled = |item| super::DOWNLOADS.with_borrow(|d| d[&(store.to_owned(), item)].cancelled);
+        assert!(!super::saving(tab));
+        super::DOWNLOADS.with_borrow_mut(|d| (1..=2).for_each(|item| drop(d.insert((store.to_owned(), item), download(u64::MAX - u64::from(item))))));
+        assert!(super::saving(tab), "its closed page stays for it");
+        super::cancel(store, u64::MAX - 1);
+        assert_eq!((cancelled(1), cancelled(2)), (true, false), "stopped at its first report");
+        super::quit(store);
+        assert!(cancelled(2), "as is every one of a store that ends");
+        super::closed(tab);
+        assert_eq!((super::saving(tab), super::active(store), failed.get()), (false, 0, 2), "none outlives its page");
+    }
 
     #[test]
     fn a_shell_download_begins_only_once_the_filter_checked_it() {
@@ -582,6 +744,8 @@ mod frame_tests {
         assert!(!hop("https://locked.test/a.zip", Some(Site::new(shield::ShieldLevel::Lockdown))));
         assert!(!hop("https://cdn.test/a.zip", Some(Site { malware: true, ..Site::new(shield::ShieldLevel::Standard) })), "the malware list");
         assert!(!hop(REFUSED_HOP, public), "where a refused redirect is sent");
+        assert_eq!(why_stopped(REFUSED_HOP, 20), REDIRECT_REFUSED);
+        assert_eq!(why_stopped("https://a.test/x", 20), crate::downloads::interrupted(20));
         forget_frames(tab);
     }
 

@@ -36,7 +36,7 @@ pub(super) fn api_of(call: &str) -> Option<&'static str> {
 }
 
 fn off(api: &str) -> String {
-    format!("The \"{api}\" permission is switched off for this extension in Settings › Extensions & AI.")
+    format!("The \"{api}\" permission is switched off for this extension in Tarn's settings.")
 }
 
 /// What the shell does with the profile's cookie jar for a `cookies` call; it answers with
@@ -165,10 +165,13 @@ impl Router {
             }
             "sidePanel.setPanelBehavior" => match arg(0).get("openPanelOnActionClick").map(Value::as_bool) {
                 Some(Some(on)) => {
-                    if let Some(i) = self.installs.get_mut(install_id) {
+                    let woken = self.installs.get_mut(install_id).and_then(|i| {
                         i.panel_on_click = on;
-                    }
-                    Ok((Value::Null, Vec::new()))
+                        i.woken_by_click.take_if(|_| on)
+                    });
+                    let fresh = woken.is_some_and(|at| env.now.duration_since(at) < super::GESTURE_WINDOW);
+                    let opened = fresh.then(|| self.open_panel(install_id, sender.from, env.now));
+                    Ok((Value::Null, opened.and_then(Result::ok).map(|(_, out)| out).unwrap_or_default()))
                 }
                 Some(None) => Err("sidePanel.setPanelBehavior: \"openPanelOnActionClick\" must be true or false.".to_owned()),
                 None => Ok((Value::Null, Vec::new())),

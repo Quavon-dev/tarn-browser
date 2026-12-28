@@ -1,0 +1,244 @@
+{
+  "blocks": [
+    {
+      "note": null,
+      "rows": [
+        {
+          "call": {
+            "act": "ai",
+            "do": "setting",
+            "on": false
+          },
+          "key": "ai",
+          "kind": "switch",
+          "label": "Use the assistant in this profile",
+          "note": "Answers questions in a chat beside the page. Never in a private space, a burner tab or on a Lockdown page.",
+          "on": true
+        }
+      ],
+      "title": null
+    },
+    {
+      "note": "Ollama: unavailable. Android sends assistant requests over HTTPS only, and Ollama answers over plain HTTP.",
+      "rows": [
+        {
+          "key": "provider",
+          "kind": "choice",
+          "label": "Provider",
+          "note": "Who answers your questions.",
+          "options": [
+            {
+              "call": {
+                "act": "aiProvider",
+                "do": "setting",
+                "key": "claude-api"
+              },
+              "chosen": true,
+              "label": "Claude API"
+            },
+            {
+              "call": {
+                "act": "aiProvider",
+                "do": "setting",
+                "key": "openai-api"
+              },
+              "chosen": false,
+              "label": "OpenAI API"
+            }
+          ]
+        }
+      ],
+      "title": null
+    },
+    {
+      "note": "Questions go over HTTPS to Anthropic (api.anthropic.com) with your API key; Anthropic's terms apply to what it receives.",
+      "rows": [
+        {
+          "key": "keyStatus",
+          "kind": "text",
+          "label": "Not connected · a key you enter is kept in the Android Keystore only",
+          "note": null,
+          "tone": "muted"
+        },
+        {
+          "acts": [
+            {
+              "account": "anthropic-api-token",
+              "call": {
+                "act": "keyChanged",
+                "do": "setting"
+              },
+              "enabled": false,
+              "label": "Disconnect"
+            },
+            {
+              "account": "anthropic-api-token",
+              "call": {
+                "act": "keyChanged",
+                "do": "setting"
+              },
+              "keeps": "key",
+              "label": "Connect",
+              "main": true
+            }
+          ],
+          "draft": "key:anthropic-api-token",
+          "fields": [
+            {
+              "hint": "",
+              "label": "API key",
+              "name": "key",
+              "secret": true,
+              "value": ""
+            }
+          ],
+          "key": "key:anthropic-api-token",
+          "kind": "form",
+          "label": null,
+          "note": null
+        }
+      ],
+      "title": null
+    },
+    {
+      "note": null,
+      "rows": [
+        {
+          "key": "model",
+          "kind": "choice",
+          "label": "Model",
+          "note": null,
+          "options": [
+            {
+              "call": {
+                "act": "aiModel",
+                "do": "setting",
+                "ix": 0,
+                "provider": "claude-api"
+              },
+              "chosen": true,
+              "label": "Opus 5.5"
+            },
+            {
+              "call": {
+                "act": "aiModel",
+                "do": "setting",
+                "ix": 1,
+                "provider": "claude-api"
+              },
+              "chosen": false,
+              "label": "Sonnet 5.5"
+            },
+            {
+              "call": {
+                "act": "aiModel",
+                "do": "setting",
+                "ix": 2,
+                "provider": "claude-api"
+              },
+              "chosen": false,
+              "label": "Haiku 5.5"
+            }
+          ]
+        }
+      ],
+      "title": null
+    },
+    {
+      "note": null,
+      "rows": [
+        {
+          "key": "sent",
+          "kind": "text",
+          "label": "Nothing is sent until you press Send or a command. A send carries your question, the earlier turns of this chat and only what you attached: a page (its address without query or fragment, its title and text), a note, a calendar event where Tarn offers that (its title, date, times and place) or, with Chat with history on, the history entries you added. Group with Assistant in Clean Up sends the id, site and title of loose tabs, Tidy Tab Titles the site and title of pinned tabs, Browse for Me the pages it read for your question and Summarize in a link preview that page, only when you press it.",
+          "note": null,
+          "tone": "muted"
+        }
+      ],
+      "title": "What is sent"
+    },
+    {
+      "note": "Each sends more than your question; off until you turn it on.",
+      "rows": [
+        {
+          "call": {
+            "act": "aiFeature",
+            "do": "setting",
+            "key": "history",
+            "on": true
+          },
+          "key": "feature:history",
+          "kind": "switch",
+          "label": "Chat with history",
+          "note": "Adds your history to a question when you press Add Matching History in the chat: at most 50 entries of this profile that match, each a title, an address without query or fragment and a date, sent with the question to the assistant's provider. You can remove them before sending. Never from a private space, a local file, a home-network or Lockdown page, and not while a CLI runs with all access.",
+          "on": false
+        },
+        {
+          "call": {
+            "act": "aiFeature",
+            "do": "setting",
+            "key": "tidy_titles",
+            "on": true
+          },
+          "key": "feature:tidy_titles",
+          "kind": "switch",
+          "label": "Tidy Tab Titles",
+          "note": "Shortens the titles of pinned tabs when you choose Tidy Tab Titles: the site, without a path, and title of each pinned web tab go to the assistant's provider. You see the new titles before they apply and can undo them. Not offered with the OpenAI API.",
+          "on": false
+        },
+        {
+          "call": {
+            "act": "aiFeature",
+            "do": "setting",
+            "key": "link_summary",
+            "on": true
+          },
+          "key": "feature:link_summary",
+          "kind": "switch",
+          "label": "Summarize link previews",
+          "note": "Adds Summarize to a link preview: when you click it, the previewed page's address without query or fragment, its title and text go to the assistant's provider, and the summary shows in the chat. Never for a local file, a home-network page or a private, burner or Lockdown page, not while a CLI runs with all access, and not offered with the OpenAI API.",
+          "on": false
+        },
+        {
+          "call": {
+            "act": "aiFeature",
+            "do": "setting",
+            "key": "browse_for_me",
+            "on": true
+          },
+          "key": "feature:browse_for_me",
+          "kind": "switch",
+          "label": "Browse for Me",
+          "note": "Adds Browse for Me to the chat: when you press it, your question goes to your search engine, and up to 6 result pages load out of sight at this profile's Shield level, without its cookies or site data and without adding to its history. Their addresses without query or fragment, titles and text then go with your question to the assistant's provider. A chat that used it is not saved. Never in a private space, a burner tab, at Lockdown or for a local file or home-network page, not while a CLI runs with all access, and not offered with the OpenAI API.",
+          "on": false
+        }
+      ],
+      "title": "Features"
+    },
+    {
+      "note": null,
+      "rows": [
+        {
+          "key": "commands",
+          "kind": "open",
+          "label": "Commands",
+          "note": "Prompts you run on a page with one click.",
+          "opens": "commands",
+          "value": null
+        },
+        {
+          "key": "chats",
+          "kind": "open",
+          "label": "Chats",
+          "note": "The assistant chats kept in this profile.",
+          "opens": "chats",
+          "value": "No saved chats"
+        }
+      ],
+      "title": "More"
+    }
+  ],
+  "id": "ai",
+  "message": null,
+  "title": "AI"
+}

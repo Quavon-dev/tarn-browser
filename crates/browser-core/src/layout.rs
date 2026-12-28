@@ -5,6 +5,7 @@ use store::Store;
 
 pub const SETTING: &str = "layout.tablet";
 pub const SIDEBAR_SETTING: &str = "sidebar_open";
+pub const SIDEBAR_WIDTH_SETTING: &str = "sidebar_width";
 pub const TABLET_SIDE: f32 = 600.;
 pub const MAC_WIDTH: f32 = 700.;
 
@@ -44,7 +45,12 @@ impl Layout {
     }
 
     pub fn load(store: &Store) -> Layout {
-        store.setting(SETTING).ok().flatten().and_then(|v| Layout::parse(&v)).unwrap_or_default()
+        Layout::chosen(store).unwrap_or_default()
+    }
+
+    /// The layout the user picked, if they ever did.
+    pub fn chosen(store: &Store) -> Option<Layout> {
+        store.setting(SETTING).ok().flatten().and_then(|v| Layout::parse(&v))
     }
 
     pub fn save(self, store: &Store) -> Result<(), store::Error> {

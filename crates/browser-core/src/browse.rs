@@ -15,7 +15,7 @@ use url::Url;
 
 use crate::ai_features::AiFeature;
 use crate::assistant::{Origin, Pill, allowed};
-use crate::command::{Engine, search_url};
+use crate::command::{ENGINES, Engine, search_url};
 
 pub const MAX_PAGES: usize = 6;
 /// The most text one page gives, in UTF-16 units: what the mobile components read at most.
@@ -162,8 +162,8 @@ fn on_site(url: &Url, site: &str) -> bool {
 }
 
 /// The result pages a search page links, from `result_links_script`'s answer: web pages off the
-/// engine's own site, a link through the engine's redirect followed to where it points, at most
-/// one per host and `MAX_PAGES` in all, in the page's order.
+/// engine's own site, a link through the engine's redirect followed to where it points, no click on
+/// an ad, at most one per host and `MAX_PAGES` in all, in the page's order.
 pub fn result_links(answer: &str, engine_site: &str) -> Vec<Url> {
     let mut hosts = HashSet::new();
     answer
@@ -172,7 +172,7 @@ pub fn result_links(answer: &str, engine_site: &str) -> Vec<Url> {
         .filter(|l| l.len() <= MAX_LINK_BYTES)
         .filter_map(|l| Url::parse(l.trim()).ok())
         .filter_map(|u| if on_site(&u, engine_site) { unwrapped(&u) } else { Some(u) })
-        .filter(|u| matches!(u.scheme(), "http" | "https") && !on_site(u, engine_site))
+        .filter(|u| matches!(u.scheme(), "http" | "https") && !on_site(u, engine_site) && !ad_click(u))
         .map(|mut u| {
             u.set_fragment(None);
             u
@@ -180,6 +180,11 @@ pub fn result_links(answer: &str, engine_site: &str) -> Vec<Url> {
         .filter(|u| u.host_str().is_some_and(|h| hosts.insert(h.to_ascii_lowercase())))
         .take(MAX_PAGES)
         .collect()
+}
+
+/// Whether `url` counts a click on an ad: some engines show another engine's ads.
+fn ad_click(url: &Url) -> bool {
+    matches!(url.path(), "/aclk" | "/aclick") && ENGINES.iter().any(|e| site(&search_url(e, "")).is_some_and(|s| on_site(url, &s)))
 }
 
 /// Where an engine's redirect link points: `uddg`, `url` or `q` holding an address, or Bing's `u`
@@ -292,6 +297,8 @@ mod tests {
         let bing = format!("https://www.bing.com/ck/a?u=a1{}&ntb=1", "aHR0cHM6Ly9iaW5nLXJlc3VsdC50ZXN0L3BhZ2U_eD0x");
         let answer = [
             "https://duckduckgo.com/settings",
+            "https://www.bing.com/aclick?ld=x&u=a1aHR0cHM6Ly9hZC50ZXN0Lw",
+            "https://www.google.com/aclk?sa=L&adurl=https://ad.test/",
             "https://links.duckduckgo.com/l/?uddg=https%3A%2F%2Fone.test%2Fa&rut=x",
             "https://two.test/b#frag",
             "https://two.test/c",

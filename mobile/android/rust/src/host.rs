@@ -95,6 +95,11 @@ fn strings<'local>(env: &mut JNIEnv<'local>, values: &[String]) -> Option<JObjec
     Some(JObject::from(array))
 }
 
+/// Whether this WebView runs scripts in worlds of their own; loads WebView where it has not started.
+pub fn worlds_supported() -> bool {
+    space() == Space::Normal && call("worldsSupported", "()Z", |_| Some(Vec::new())) == Some(1)
+}
+
 pub fn wipe_store(store: &str) -> bool {
     call("wipeStore", "(Ljava/lang/String;)V", |env| Some(vec![string(env, store)?])).is_some()
 }
@@ -299,8 +304,17 @@ pub fn release_store(store: &str) -> bool {
     call_string("releaseStore", store)
 }
 
+pub(crate) fn end_download(id: &str) {
+    call_string("endDownload", id);
+}
+
 pub fn open_private_space(looks: &str) -> bool {
     call_string("openPrivateSpace", looks)
+}
+
+/// Asks the main thread to take in what another one finished (`{"do":"wake"}`).
+pub(crate) fn wake() {
+    call("wake", "()V", |_| Some(Vec::new()));
 }
 
 pub fn close_private_space() -> bool {

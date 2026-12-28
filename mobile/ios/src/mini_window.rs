@@ -10,7 +10,6 @@ use std::ptr::NonNull;
 use std::rc::{Rc, Weak};
 
 use block2::RcBlock;
-use nsh_platform_ios::{ComponentContext, NativeComponent};
 use objc2::rc::Retained;
 use objc2::runtime::{NSObjectProtocol, ProtocolObject};
 use objc2::{AnyThread, MainThreadMarker, MainThreadOnly};
@@ -24,6 +23,7 @@ use objc2_ui_kit::{
 use serde_json::{Value, json};
 
 use crate::component::{Inner, TarnWebView};
+use crate::host::{PageContext, PageHost};
 
 const ACTIVITY: &str = "de.quavon.tarn.mini";
 /// `mini_window::EVENT` of the shell: what the buttons report.
@@ -40,6 +40,7 @@ struct Mini {
     page: Retained<UIView>,
     inner: Weak<Inner>,
     heading: (String, String, bool),
+    warning: Option<String>,
     shown: Option<Shown>,
     /// Open in Tarn was asked for, so the page moves into a tab when the shell drops the window.
     opening: bool,
@@ -205,7 +206,11 @@ fn show(mini: &Mini) {
     let Some(shown) = &mini.shown else { return };
     let (title, site, dark) = &mini.heading;
     shown.title.setText(Some(&NSString::from_str(title)));
-    shown.site.setText(Some(&NSString::from_str(site)));
+    let named = mini.warning.as_ref().map_or_else(|| site.clone(), |warning| format!("{warning} \u{b7} {site}"));
+    shown.site.setText(Some(&NSString::from_str(&named)));
+    let ink = if mini.warning.is_some() { UIColor::labelColor() } else { UIColor::secondaryLabelColor() };
+    // SAFETY: a label's setter on the main thread, with a colour UIKit made.
+    unsafe { shown.site.setTextColor(Some(&ink)) };
     shown.window.setOverrideUserInterfaceStyle(if *dark { UIUserInterfaceStyle::Dark } else { UIUserInterfaceStyle::Light });
     if let Some(scene) = shown.window.windowScene() {
         scene.setTitle(Some(&NSString::from_str(title)));
@@ -216,7 +221,8 @@ fn show(mini: &Mini) {
 fn open(mtm: MainThreadMarker, inner: &Rc<Inner>) {
     close(None);
     MINI.with(|m| {
-        *m.borrow_mut() = Some(Mini { page: inner.root.clone(), inner: Rc::downgrade(inner), heading: Default::default(), shown: None, opening: false });
+        *m.borrow_mut() =
+            Some(Mini { page: inner.root.clone(), inner: Rc::downgrade(inner), heading: Default::default(), warning: None, shown: None, opening: false });
     });
     let request = UISceneSessionActivationRequest::request();
     let activity = NSUserActivity::initWithActivityType(NSUserActivity::alloc(), &NSString::from_str(ACTIVITY));
@@ -252,7 +258,7 @@ pub(crate) struct MiniWebView {
 }
 
 impl MiniWebView {
-    pub(crate) fn new(context: ComponentContext) -> Self {
+    pub(crate) fn new(context: PageContext) -> Self {
         let inner = crate::component::inner(context);
         let mtm = inner.mtm;
         open(mtm, &inner);
@@ -260,7 +266,7 @@ impl MiniWebView {
     }
 }
 
-impl NativeComponent for MiniWebView {
+impl PageHost for MiniWebView {
     fn view(&self) -> &UIView {
         &self.placeholder
     }
@@ -272,6 +278,7 @@ impl NativeComponent for MiniWebView {
                 match name {
                     "miniTitle" => mini.heading.0 = text(),
                     "miniSite" => mini.heading.1 = text(),
+                    "miniWarning" => mini.warning = value.and_then(Value::as_str).map(str::to_owned),
                     "dark" => mini.heading.2 = value.and_then(Value::as_bool).unwrap_or(false),
                     _ => return,
                 }

@@ -361,6 +361,7 @@ impl Browser {
         cx.defer(crate::sync::forget_stale_key);
         let space = reset.space;
         if !private {
+            crate::tarn_ext::stop_all(&self.core, profile_id, cx);
             self.apply_cert_exceptions(profile_id);
         }
         Self::sync_other_windows(cx);
@@ -406,6 +407,7 @@ impl Browser {
             crate::zaps::forget(&own_store);
             self.retire_store(&own_store, cx);
             self.runtime(false, profile_id);
+            cx.defer(crate::extensions::verify);
             self.core.sync_shield();
             self.privacy_notice = Some((target, cleared.into()));
             self.reload_spaces();
@@ -435,20 +437,28 @@ impl Browser {
                     DataStore::wipe_extensions(&own_store);
                 }
                 let this = cx.entity().downgrade();
-                let mut async_cx = cx.to_async();
+                let async_cx = cx.to_async();
                 rt.data().remove_extension_data(move || {
                     core.extensions.borrow_mut().forget_running(private, profile_id);
                     if core.apply_extensions(private, profile_id) {
                         core.sync_shield();
                         app_cx.update(|cx| crate::shared::each(cx, |b, window, cx| b.restart_views_here(private, profile_id, None, false, window, cx))).ok();
                     }
+                    // `done` runs at once where there is nothing to remove, inside this update.
+                    if !private {
+                        app_cx.spawn(async move |cx| cx.update(crate::extensions::verify).ok()).detach();
+                    }
                 });
                 rt.data().remove_all_data(move || {
-                    this.update(&mut async_cx, |b, cx| {
-                        b.privacy_notice = Some((target, cleared.into()));
-                        cx.notify();
-                    })
-                    .ok();
+                    async_cx
+                        .spawn(async move |cx| {
+                            this.update(cx, |b, cx| {
+                                b.privacy_notice = Some((target, cleared.into()));
+                                cx.notify();
+                            })
+                            .ok()
+                        })
+                        .detach();
                 });
                 true
             }

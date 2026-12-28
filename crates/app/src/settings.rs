@@ -39,12 +39,7 @@ use crate::{CloseOverlay, CloseTab};
 
 pub use browser_core::settings_layout::Pane as SettingsPane;
 use browser_core::settings_layout::{self as layout, Fold, TABS, tab_of, visible};
-
-#[cfg(target_os = "macos")]
-const SCREENSHOT_FOLDER: &str = "Tarn reads the folder macOS saves screenshots in, only the names and dates of files named like a screenshot, and never opens or changes them. macOS may ask to allow access to that folder.";
-#[cfg(windows)]
-const SCREENSHOT_FOLDER: &str =
-    "Tarn reads the folder Windows saves screenshots in, only the names and dates of files named like a screenshot, and never opens or changes them.";
+use browser_core::system_screenshots;
 
 fn pane_icon(pane: SettingsPane) -> Icon {
     match pane {
@@ -380,7 +375,7 @@ impl SettingsWindow {
                     _inputs: inputs,
                     _observe: observe,
                     _activation: activation,
-                    _window_buttons: crate::shared::keep_window_buttons((18., 10.), window, cx),
+                    _window_buttons: crate::shared::keep_window_buttons(|| (18., 10.), window, cx),
                     _release: cx.on_release(|this: &mut SettingsWindow, cx| {
                         crate::shared::core(cx).themes.borrow_mut().store_busy = false;
                         this.main
@@ -1247,12 +1242,11 @@ impl SettingsWindow {
     }
 
     fn google_requests(&self, s: &Snapshot, cx: &mut Context<Self>) -> Div {
-        const TIME: &str = "Off: Tarn blocks this request. When on, Chromium asks Google's time server (clients2.google.com) for the current time when it starts; Google sees the request and your IP address. Turn it on only if your computer's clock is often wrong. Applies to every profile, the next time Tarn starts.";
         group().child(last_row(self.pref_row(
             true,
             Pref::ChromiumNetworkTime,
-            "Let Chromium check the time with Google",
-            TIME,
+            browser_core::prefs::NETWORK_TIME_TITLE,
+            browser_core::prefs::NETWORK_TIME_NOTE,
             s.prefs.get(Pref::ChromiumNetworkTime),
             cx,
         )))
@@ -1750,8 +1744,8 @@ impl SettingsWindow {
                                 .child(last_row(self.pref_row(
                                     false,
                                     Pref::SystemScreenshots,
-                                    "Show system screenshots in the Library",
-                                    ("Lists the screenshots the system saved, newest first, on the Downloads page.", SCREENSHOT_FOLDER),
+                                    system_screenshots::TITLE,
+                                    (system_screenshots::NOTE, system_screenshots::FOLDER_NOTE),
                                     s.prefs.get(Pref::SystemScreenshots),
                                     cx,
                                 )))
@@ -1783,17 +1777,8 @@ pub(crate) fn saved_profile(browser: &gpui::WeakEntity<Browser>, cx: &gpui::App)
 }
 
 pub(crate) fn password_colours() -> [f32; 18] {
-    let mut values = [0.; 18];
-    let panel = Secure::surface();
-    let palette = [panel, Secure::text(), Secure::muted(), Secure::accent(), Secure::hover()];
-    for (slot, colour) in values.as_chunks_mut::<3>().0.iter_mut().zip(palette) {
-        let blend = |fg: f32, bg: f32| fg * colour.a + bg * (1. - colour.a);
-        slot.copy_from_slice(&[blend(colour.r, panel.r), blend(colour.g, panel.g), blend(colour.b, panel.b)]);
-    }
-    values[15] = Theme::radius_panel();
-    values[16] = TEXT;
-    values[17] = TEXT_SMALL;
-    values
+    let palette = [Secure::surface(), Secure::text(), Secure::muted(), Secure::accent(), Secure::hover()];
+    browser_core::passwords::picker_look(palette.map(|c| [c.r, c.g, c.b, c.a]), [Theme::radius_panel(), TEXT, TEXT_SMALL])
 }
 
 #[cfg(test)]

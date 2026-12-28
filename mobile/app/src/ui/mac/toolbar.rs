@@ -25,7 +25,7 @@ use url::Url;
 use super::super::{Screen, Ui, bars};
 use crate::theme::{TEXT_TITLE, TOOLBAR_HEIGHT, Theme, themed};
 
-const OFFERED: [Command; 62] = [
+const OFFERED: [Command; 63] = [
     Command::ReturnToPinned,
     Command::OpenFile,
     Command::ReopenClosedTab,
@@ -60,6 +60,7 @@ const OFFERED: [Command; 62] = [
     Command::AutoHideSidebar,
     Command::SidebarToolbar,
     Command::CompactToolbar,
+    Command::ChangeTheme,
     Command::GlassDesign,
     Command::NextSearchEffect,
     Command::NextBackdrop,
@@ -90,15 +91,14 @@ const OFFERED: [Command; 62] = [
     Command::KeyboardShortcuts,
 ];
 
-fn host(ui: Ui, excepted: impl Fn() -> bool) -> (String, bool) {
-    let (host, insecure) = ui.read(|s| Url::parse(&s.active_url()).ok().map(|u| address(&u)).unwrap_or_default());
-    (host, insecure || excepted())
+fn host(ui: Ui, warned: impl Fn() -> bool) -> (String, bool) {
+    (ui.read(|s| Url::parse(&s.active_url()).map(|url| address(&url).0).unwrap_or_default()), warned())
 }
 
 fn reload_button(ui: Ui) -> impl IntoElement {
     let reloaded = signal(0u64);
     let again = move || {
-        ui.act(|s| s.active_command("reload", Value::Null));
+        ui.act(|s| s.reload_active("reload"));
         reloaded.update(|n| *n += 1);
         let serial = reloaded.get_untracked();
         set_timeout(tarn_nsh_shared::motion::RELOAD_SPIN, move || {
@@ -198,7 +198,7 @@ fn shield(ui: Ui) -> impl IntoElement {
 
 pub(super) fn address_field(ui: Ui, wide: bool) -> View {
     let open = move || ui.editing.get() || ui.screen.get() == Screen::Shield;
-    let excepted = super::super::cert::excepted(ui);
+    let warned = super::super::cert::warned(ui);
     let capsule = capsule(open);
     let capsule = if wide { capsule.max_w(nsh_core::geometry::auto()) } else { capsule };
     let capsule = capsule
@@ -213,7 +213,7 @@ pub(super) fn address_field(ui: Ui, wide: bool) -> View {
                 shield(ui).into_element()
             })
         }))
-        .child(address_text("Search or enter address", move || host(ui, excepted), move || open_palette(ui)))
+        .child(address_text("Search or enter address", move || host(ui, warned), move || open_palette(ui)))
         .child(super::super::prompt::request_mark(ui))
         .child(themed(move || {
             dynamic(move || {
@@ -608,6 +608,7 @@ fn run(ui: Ui, command: Command) {
             }
             Vec::new()
         }),
+        Command::ChangeTheme => super::sidebar::open_settings(ui, tarn_nsh_shared::panes::Pane::Appearance),
         Command::GlassDesign => ui.act(|s| {
             s.toggle_glass_design();
             Vec::new()

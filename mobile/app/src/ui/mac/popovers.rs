@@ -414,7 +414,7 @@ fn qr(ui: Ui) -> impl IntoElement {
 
 fn downloads(ui: Ui) -> impl IntoElement {
     let rows = move || ui.read(|s| s.downloads());
-    let saving = move || ui.read(|s| !s.transfers.is_empty());
+    let saving = move || ui.read(|s| s.listed_transfers().next().is_some());
     view()
         .flex_col()
         .child(view().flex_row().items_center().justify_between().h(px(40.)).pl_3().pr_2().child(label("Downloads").font_weight(FontWeight::BOLD)).child(
@@ -443,7 +443,7 @@ fn downloads(ui: Ui) -> impl IntoElement {
                 let d = d.get_untracked();
                 let name = std::path::Path::new(&d.path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| d.url.clone());
                 let failed = d.state == "failed";
-                pop::download_row(&name, if failed { "Failed" } else { "Saved" }.to_owned(), failed)
+                pop::download_row(&name, if failed { "Failed" } else { "Saved" }.to_owned(), failed).children(panels::share_download(ui, &d))
             },
         ))))
         .child(dynamic(move || (rows().is_empty() && !saving()).then(|| empty_state("No downloads yet"))))

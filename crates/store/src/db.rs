@@ -18,6 +18,9 @@ use crate::models::{
     Snippet, Space, SpaceRule, Tab, TabKind, WebEngine,
 };
 
+/// `tabs.opened_by_link` of a localhost link from another app; versions before it read a link.
+const OPENED_BY_APP: i64 = 2;
+
 const MIGRATIONS: &[&str] = &[
     include_str!("schema.sql"),
     "CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
@@ -449,7 +452,9 @@ const MIGRATIONS: &[&str] = &[
          token TEXT PRIMARY KEY NOT NULL,
          profile_id INTEGER UNIQUE REFERENCES profiles(id) ON DELETE SET NULL
      );",
+    "ALTER TABLE tabs ADD COLUMN opened_by_link INTEGER;",
 ];
+const LEVEL_SET: &str = "shield_level_set.";
 /// Local metadata excluded from profile export and sync. Vaults have a separate reset path.
 #[cfg(test)]
 const PROFILE_NEUTRAL: [&str; 7] = ["settings", "themes", "effects", "backdrops", "windows", "sqlite_sequence", "password_vaults"];
@@ -609,6 +614,11 @@ impl From<std::io::Error> for Error {
 
 pub type Result<T> = std::result::Result<T, Error>;
 
+/// The temporary spaces of an agent's window in the user's profile and of a mini window; they and
+/// their tabs end with the window, a crash included.
+pub const AGENT_SPACE: &str = "Agent";
+pub const MINI_SPACE: &str = "Mini Window";
+
 pub struct Store {
     conn: Connection,
     settings_rev: std::sync::atomic::AtomicU64,
@@ -710,7 +720,23 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// Raises a private profile to `level`; false when it is that strict already or its level was set
+    /// with `set_profile_shield_level`, which stands.
+    pub fn raise_private_level(&self, id: Id, level: ShieldLevel) -> Result<bool> {
+        let profile = self.profile(id)?;
+        if !profile.is_private || profile.shield_level >= level || self.setting(&format!("{LEVEL_SET}{}", profile.data_store_uuid))?.is_some() {
+            return Ok(false);
+        }
+        self.conn.execute("UPDATE profiles SET shield_level = ?2 WHERE id = ?1", params![id, level.as_str()])?;
+        self.settings_changed();
+        Ok(true)
+    }
+
     pub fn set_profile_shield_level(&self, id: Id, level: ShieldLevel) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR IGNORE INTO settings (key, value) SELECT ?2 || data_store_uuid, '1' FROM profiles WHERE id = ?1 AND is_private",
+            params![id, LEVEL_SET],
+        )?;
         self.conn.execute("UPDATE profiles SET shield_level = ?2 WHERE id = ?1", params![id, level.as_str()])?;
         self.settings_changed();
         Ok(())
@@ -939,7 +965,18 @@ impl Store {
         Ok(self.conn.query_row(&format!("SELECT {SPACE_COLUMNS} FROM spaces WHERE id = ?1 AND temporary = 1"), [id], space_row)?)
     }
 
-    pub fn delete_orphan_temporary_spaces(&self) -> Result<()> {
+    /// At launch: gives a temporary space no saved window shows a window again if it holds tabs, which
+    /// only a crash leaves behind, and deletes the empty ones and those that end with their window.
+    pub fn settle_temporary_spaces(&self) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO windows (x, y, width, height, space_id, active_tab_id, position)
+             SELECT 60, 60, 1280, 820, s.id, (SELECT id FROM tabs WHERE space_id = s.id ORDER BY last_active DESC, id DESC LIMIT 1),
+                    (SELECT COALESCE(MAX(position) + 1, 0) FROM windows) + ROW_NUMBER() OVER (ORDER BY s.id) - 1
+             FROM spaces s
+             WHERE s.temporary = 1 AND s.name NOT IN (?1, ?2) AND EXISTS (SELECT 1 FROM tabs WHERE space_id = s.id)
+               AND s.id NOT IN (SELECT space_id FROM windows WHERE space_id IS NOT NULL)",
+            [AGENT_SPACE, MINI_SPACE],
+        )?;
         let deleted =
             self.conn.execute("DELETE FROM spaces WHERE temporary = 1 AND id NOT IN (SELECT space_id FROM windows WHERE space_id IS NOT NULL)", [])?;
         if deleted > 0 {
@@ -1020,6 +1057,23 @@ impl Store {
             return Err(Error::Invalid("folder"));
         }
         Ok(())
+    }
+
+    /// Moves a folder to `index` among the folders of `parent_id`; refused as `move_folder` is.
+    pub fn move_folder_to(&self, id: Id, parent_id: Option<Id>, index: usize) -> Result<()> {
+        self.batch(|s| {
+            s.move_folder(id, parent_id)?;
+            let mut ids: Vec<Id> = {
+                let space = "space_id = (SELECT space_id FROM folders WHERE id = ?1)";
+                let mut stmt = s.conn.prepare(&format!("SELECT id FROM folders WHERE {space} AND parent_id IS ?2 AND id != ?1 ORDER BY position"))?;
+                stmt.query_map(params![id, parent_id], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?
+            };
+            ids.insert(index.min(ids.len()), id);
+            for (position, folder) in ids.iter().enumerate() {
+                s.conn.execute("UPDATE folders SET position = ?2 WHERE id = ?1", params![folder, position as i64])?;
+            }
+            Ok(())
+        })
     }
 
     pub fn delete_folder(&self, id: Id) -> Result<()> {
@@ -1107,8 +1161,12 @@ impl Store {
         Ok(())
     }
 
+    /// The page state kept for another address goes, so it never brings that one back.
     pub fn update_tab_page(&self, id: Id, url: &str, title: &str) -> Result<()> {
-        self.conn.execute("UPDATE tabs SET url = ?2, title = ?3 WHERE id = ?1", params![id, url, title])?;
+        self.conn.execute(
+            "UPDATE tabs SET url = ?2, title = ?3, interaction_state = CASE WHEN url = ?2 THEN interaction_state END WHERE id = ?1",
+            params![id, url, title],
+        )?;
         Ok(())
     }
 
@@ -1121,9 +1179,35 @@ impl Store {
         Ok(self.conn.execute("UPDATE tabs SET page_seen = 1 WHERE id = ?1 AND page_seen = 0", [id])? == 1)
     }
 
+    /// Where that is not known, whether the tab never showed a page.
+    pub fn opened_by_link(&self, id: Id) -> Result<bool> {
+        Ok(self.conn.query_row("SELECT COALESCE(opened_by_link, page_seen = 0) FROM tabs WHERE id = ?1", [id], |r| r.get(0))?)
+    }
+
+    pub fn set_opened_by_link(&self, id: Id, link: bool) -> Result<()> {
+        self.conn.execute("UPDATE tabs SET opened_by_link = ?2 WHERE id = ?1 AND opened_by_link IS NOT ?2", params![id, link])?;
+        Ok(())
+    }
+
+    /// Whether the link is a localhost one of another app that the setting let through.
+    pub fn opened_by_app(&self, id: Id) -> Result<bool> {
+        Ok(self.conn.query_row("SELECT opened_by_link IS ?2 FROM tabs WHERE id = ?1", [id, OPENED_BY_APP], |r| r.get(0))?)
+    }
+
+    pub fn set_opened_by_app(&self, id: Id) -> Result<()> {
+        self.conn.execute("UPDATE tabs SET opened_by_link = ?2 WHERE id = ?1", [id, OPENED_BY_APP])?;
+        Ok(())
+    }
+
     /// Only pinned tabs and tiles keep a pinned URL.
     pub fn set_pinned_url(&self, id: Id, url: &str) -> Result<()> {
         self.conn.execute("UPDATE tabs SET pinned_url = ?2 WHERE id = ?1 AND kind != 'ephemeral'", params![id, url])?;
+        Ok(())
+    }
+
+    /// For a tab pinned before its page was shown.
+    pub fn clear_pinned_url(&self, id: Id) -> Result<()> {
+        self.conn.execute("UPDATE tabs SET pinned_url = NULL WHERE id = ?1", [id])?;
         Ok(())
     }
 
@@ -1144,6 +1228,20 @@ impl Store {
 
     pub fn set_interaction_state(&self, id: Id, state: Option<&[u8]>) -> Result<()> {
         self.conn.execute("UPDATE tabs SET interaction_state = ?2 WHERE id = ?1", params![id, state])?;
+        Ok(())
+    }
+
+    /// The tabs of a profile that keep a page state, with it.
+    pub fn interaction_states(&self, profile_id: Id) -> Result<Vec<(Id, Vec<u8>)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, interaction_state FROM tabs WHERE interaction_state IS NOT NULL AND space_id IN (SELECT id FROM spaces WHERE profile_id = ?1)",
+        )?;
+        let states = stmt.query_map([profile_id], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
+        Ok(states)
+    }
+
+    pub fn clear_interaction_states(&self, profile_id: Id) -> Result<()> {
+        self.conn.execute("UPDATE tabs SET interaction_state = NULL WHERE space_id IN (SELECT id FROM spaces WHERE profile_id = ?1)", [profile_id])?;
         Ok(())
     }
 
@@ -1240,6 +1338,12 @@ impl Store {
     /// Spaces that kept `data_store` for themselves, torn-off windows included, go back to their profile's.
     pub fn clear_space_store(&self, data_store: &str) -> Result<()> {
         self.conn.execute("UPDATE spaces SET data_store_uuid = NULL WHERE data_store_uuid = ?1", [data_store])?;
+        Ok(())
+    }
+
+    /// Spaces that kept `data_store` for themselves, torn-off windows included, move to `fresh` together.
+    pub fn renew_space_store(&self, data_store: &str, fresh: &str) -> Result<()> {
+        self.conn.execute("UPDATE spaces SET data_store_uuid = ?2 WHERE data_store_uuid = ?1", [data_store, fresh])?;
         Ok(())
     }
 
@@ -2119,10 +2223,13 @@ impl Store {
     /// history; a URL last visited before that window is left out.
     pub fn history(&self, profile_id: Id, limit: usize) -> Result<Vec<HistoryEntry>> {
         let mut stmt = self.conn.prepare_cached(
-            "SELECT url, title, MAX(visited_at) AS v, COUNT(*), SUM(typed) FROM (
-                 SELECT url, title, visited_at, typed FROM history WHERE profile_id = ?1
-                 ORDER BY visited_at DESC LIMIT ?3
-             ) GROUP BY url ORDER BY v DESC LIMIT ?2",
+            "SELECT url, (SELECT title FROM history WHERE profile_id = ?1 AND url = seen.url ORDER BY visited_at DESC, id DESC LIMIT 1), v, n, t
+             FROM (
+                 SELECT url, MAX(visited_at) AS v, COUNT(*) AS n, SUM(typed) AS t FROM (
+                     SELECT url, visited_at, typed FROM history WHERE profile_id = ?1
+                     ORDER BY visited_at DESC LIMIT ?3
+                 ) GROUP BY url ORDER BY v DESC LIMIT ?2
+             ) AS seen ORDER BY v DESC",
         )?;
         let rows = stmt.query_map(params![profile_id, limit as i64, limit.saturating_mul(50) as i64], |r| {
             Ok(HistoryEntry { url: r.get(0)?, title: r.get(1)?, visited_at: r.get(2)?, visits: r.get(3)?, typed: r.get(4)? })
@@ -2862,6 +2969,11 @@ impl Store {
             return Err(Error::Invalid("checkpoint busy"));
         }
         Ok(())
+    }
+
+    /// How many rows this store has written so far: another window's lists are stale once it grew.
+    pub fn changes(&self) -> u64 {
+        self.conn.total_changes()
     }
 
     pub fn windows(&self) -> Result<Vec<SavedWindow>> {
@@ -3622,6 +3734,65 @@ mod tests {
     }
 
     #[test]
+    fn a_tab_not_known_to_be_the_users_own_counts_as_a_links_until_it_shows_a_page() {
+        let mut store = store_before("ADD COLUMN opened_by_link");
+        let row = |id: i64, seen: bool| {
+            format!(
+                "INSERT INTO tabs (id, space_id, kind, url, title, position, page_seen) VALUES ({id}, 1, 'ephemeral', 'https://a.test/', 'A', {id}, {seen});"
+            )
+        };
+        let old = "INSERT INTO profiles (id, name, data_store_uuid) VALUES (1, 'P', 'uuid');
+             INSERT INTO spaces (id, profile_id, name, icon, position) VALUES (1, 1, 'S', '', 0);";
+        store.conn.execute_batch(&[old, &row(1, true), &row(2, false)].concat()).unwrap();
+        store.migrate().unwrap();
+        assert_eq!(store.tabs(1).unwrap().len(), 2, "an older database keeps its tabs");
+        store.conn.execute_batch(&row(3, false)).unwrap();
+        assert_eq!([1, 2, 3].map(|id| store.opened_by_link(id).unwrap()), [false, true, true], "a version without the mark wrote the third");
+        for link in [false, true] {
+            store.set_opened_by_link(3, link).unwrap();
+            store.set_opened_by_app(3).unwrap();
+            assert!(store.opened_by_link(3).unwrap() && store.opened_by_app(3).unwrap(), "a link to all that ask only that");
+            store.set_opened_by_link(3, link).unwrap();
+            assert_eq!((store.opened_by_link(3).unwrap(), store.opened_by_app(3).unwrap()), (link, false));
+        }
+        store.mark_tab_page_seen(2).unwrap();
+        store.mark_tab_page_seen(3).unwrap();
+        assert_eq!([2, 3].map(|id| store.opened_by_link(id).unwrap()), [false, true], "what is known stays");
+    }
+
+    #[test]
+    fn a_version_without_the_link_mark_reads_and_writes_tabs_and_leaves_the_mark() {
+        let at = MIGRATIONS.iter().position(|m| m.contains("ADD COLUMN opened_by_link")).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let (tab, space) = {
+            let store = Store::open(dir.path()).unwrap();
+            let profile = store.create_profile("P", "u", false).unwrap().id;
+            let space = store.create_space(profile, "S", "").unwrap().id;
+            let tab = store.create_tab(space, TabKind::Ephemeral, None, "https://a.test/", "A").unwrap().id;
+            store.set_opened_by_link(tab, true).unwrap();
+            (tab, space)
+        };
+        let conn = Connection::open(dir.path().join("tarn.db")).unwrap();
+        let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0)).unwrap();
+        assert_eq!(MIGRATIONS[..at].iter().skip(version as usize).count(), 0, "it changes nothing when it opens the database");
+
+        // None of these name the column, as in the versions before it.
+        let older = Store { conn, settings_rev: Default::default(), chats_rev: Default::default(), history_revs: Default::default() };
+        assert_eq!(older.tab(tab).unwrap().url, "https://a.test/");
+        older.update_tab_page(tab, "https://b.test/", "B").unwrap();
+        older.move_tab(tab, TabKind::Pinned, None, 0).unwrap();
+        older.set_interaction_state(tab, Some(b"state")).unwrap();
+        let made = older.create_tab(space, TabKind::Ephemeral, None, "https://c.test/", "C").unwrap().id;
+        drop(older);
+
+        let store = Store::open(dir.path()).unwrap();
+        let moved = store.tab(tab).unwrap();
+        assert_eq!((moved.url.as_str(), moved.title.as_str(), moved.kind), ("https://b.test/", "B", TabKind::Pinned));
+        let mark = |id| store.conn.query_row("SELECT opened_by_link FROM tabs WHERE id = ?1", [id], |r| r.get::<_, Option<bool>>(0)).unwrap();
+        assert_eq!([tab, made].map(mark), [Some(true), None], "kept, and not known for the tab it made");
+    }
+
+    #[test]
     fn space_rules_are_validated_replaced_and_go_with_their_space() {
         let mut store = store_before("CREATE TABLE space_rules");
         store
@@ -3786,9 +3957,48 @@ mod tests {
         assert_eq!(store.temporary_space(shown.id).unwrap().profile_id, p.id);
         assert!(store.temporary_space(space.id).is_err(), "a listed space is not temporary");
         store.create_window(&SavedWindow { space_id: Some(shown.id), ..Default::default() }).unwrap();
-        store.delete_orphan_temporary_spaces().unwrap();
+        store.settle_temporary_spaces().unwrap();
         assert!(store.temporary_space(shown.id).is_ok() && store.temporary_space(orphan.id).is_err());
         assert_eq!(store.spaces(p.id).unwrap(), [space]);
+    }
+
+    #[test]
+    fn a_temporary_space_with_tabs_gets_a_window_again_unless_it_ends_with_its_own() {
+        let store = Store::open_in_memory().unwrap();
+        let p = store.create_profile("P", "uuid", false).unwrap();
+        let filled = |name| {
+            let space = store.create_temporary_space(p.id, name, None).unwrap().id;
+            (space, store.create_tab(space, TabKind::Ephemeral, None, "https://a.test/", "A").unwrap().id)
+        };
+        let first = store.create_window(&SavedWindow::default()).unwrap();
+        let (one, two, agent, mini) = (filled("Temporary"), filled("Trip"), filled(AGENT_SPACE), filled(MINI_SPACE));
+        for _ in 0..2 {
+            store.settle_temporary_spaces().unwrap();
+            let windows = store.windows().unwrap();
+            assert_eq!(windows[0], first);
+            let places: Vec<_> = windows[1..].iter().map(|w| (w.space_id, w.active_tab_id, w.position)).collect();
+            assert_eq!(places, [(Some(one.0), Some(one.1), 1), (Some(two.0), Some(two.1), 2)]);
+        }
+        for (space, tab) in [agent, mini] {
+            assert!(store.temporary_space(space).is_err() && store.tab(tab).is_err());
+        }
+    }
+
+    #[test]
+    fn a_space_of_the_users_named_like_one_that_ends_with_its_window_is_never_deleted() {
+        let store = Store::open_in_memory().unwrap();
+        let p = store.create_profile("P", "uuid", false).unwrap();
+        let mut tabs = Vec::new();
+        for name in [AGENT_SPACE, MINI_SPACE] {
+            let (listed, shown) = (store.create_space(p.id, name, "").unwrap(), store.create_temporary_space(p.id, "Temporary", None).unwrap());
+            store.rename_space(shown.id, name).unwrap();
+            store.create_window(&SavedWindow { space_id: Some(shown.id), ..Default::default() }).unwrap();
+            tabs.extend([listed, shown].map(|s| store.create_tab(s.id, TabKind::Ephemeral, None, "https://a.test/", "A").unwrap().id));
+        }
+        let before = (store.every_space(p.id).unwrap(), store.windows().unwrap());
+        store.settle_temporary_spaces().unwrap();
+        assert_eq!((store.every_space(p.id).unwrap(), store.windows().unwrap()), before);
+        assert_eq!(store.tab_ids().unwrap(), tabs.into_iter().collect());
     }
 
     #[test]
@@ -3807,7 +4017,7 @@ mod tests {
         assert!(store.export_profile(p.id).unwrap().contains("\"data_store_uuid\": \"sb\""));
         store.delete_space(a.id).unwrap();
         assert!(retired().is_empty(), "the torn-off space still uses it");
-        store.delete_orphan_temporary_spaces().unwrap();
+        store.settle_temporary_spaces().unwrap();
         assert_eq!(retired(), ["sa"]);
         store.set_space_store(b.id, "sb").unwrap();
         assert_eq!(retired(), ["sa"], "an unchanged store stays");
@@ -3838,6 +4048,19 @@ mod tests {
         assert!(store.spaces(p.id).unwrap()[0].hidden, "still listed, marked hidden");
         store.set_space_hidden(space.id, false).unwrap();
         assert!(!store.spaces(p.id).unwrap()[0].hidden);
+    }
+
+    #[test]
+    fn of_two_visits_at_the_same_time_the_later_one_names_the_page() {
+        let s = Store::open_in_memory().unwrap();
+        let p = s.create_profile("P", "u", false).unwrap().id;
+        for url in ["https://a.test/", "https://b.test/"] {
+            s.add_history(p, url, "Old", 1000, false).unwrap();
+            let later = s.add_history(p, url, "Old", 1000, true).unwrap();
+            s.retitle_visit(p, later, url, "New").unwrap();
+        }
+        let named: Vec<_> = s.history(p, 10).unwrap().into_iter().map(|h| (h.title, h.visits, h.typed)).collect();
+        assert_eq!(named, [("New".to_owned(), 2, 1), ("New".to_owned(), 2, 1)]);
     }
 
     #[test]

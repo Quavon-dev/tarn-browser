@@ -3,7 +3,7 @@
 
 //! Today's events from the operating system's calendar store, read only, for the sidebar calendar
 //! (threat model S36). macOS reads EventKit after its own permission prompt; Windows offers its
-//! calendar store only to packaged apps, so it has none (`docs/windows-plan.md` §8).
+//! calendar store only to packaged apps, so it has none (`docs/windows-plan.md` §8), and nor does Linux here.
 
 /// An event as the calendar store holds it; times are seconds since the epoch.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -59,6 +59,11 @@ mod imp {
         NSBundle::mainBundle().objectForInfoDictionaryKey(&NSString::from_str(USAGE)).is_some()
     }
 
+    pub fn available() -> bool {
+        store_class().is_some() && described()
+    }
+
+    /// Asks the system's calendar service and waits for its answer, however long that takes.
     pub fn access() -> Access {
         let Some(class) = store_class().filter(|_| described()) else { return Access::Unavailable };
         // SAFETY: `authorizationStatusForEntityType:` is a class method of EKEventStore taking an
@@ -155,9 +160,13 @@ mod imp {
     }
 }
 
-#[cfg(windows)]
+#[cfg(not(target_os = "macos"))]
 mod imp {
     use super::{Access, Event};
+
+    pub fn available() -> bool {
+        false
+    }
 
     pub fn access() -> Access {
         Access::Unavailable
@@ -176,4 +185,4 @@ mod imp {
     }
 }
 
-pub use imp::{access, events, request, utc_offset};
+pub use imp::{access, available, events, request, utc_offset};

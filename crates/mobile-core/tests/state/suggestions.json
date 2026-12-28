@@ -1,0 +1,31 @@
+{
+  "answers": [],
+  "blank": false,
+  "canEditUrl": false,
+  "go": {
+    "does": "Open",
+    "glyph": "globe",
+    "label": "example.test"
+  },
+  "hint": "Search or enter address",
+  "new": false,
+  "open": true,
+  "rejected": 0,
+  "rejectedNote": "Can’t open this address",
+  "rows": [
+    {
+      "detail": "example.test",
+      "glyph": "globe",
+      "icon": "letter:E:#ff453aff:#f4f9fdff",
+      "id": "h0",
+      "label": "Example"
+    }
+  ],
+  "sections": [],
+  "select": [
+    3,
+    12
+  ],
+  "text": "example.test",
+  "tiles": null
+}

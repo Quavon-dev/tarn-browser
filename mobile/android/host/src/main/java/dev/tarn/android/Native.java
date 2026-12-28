@@ -5,7 +5,7 @@ package dev.tarn.android;
 
 final class Native {
     static {
-        System.loadLibrary("nsh");
+        System.loadLibrary("tarn");
     }
 
     static final int TYPED = 0;
@@ -21,6 +21,11 @@ final class Native {
     static final int CONTINUE_JS = 1;
     static final int CONTINUE_NO_JS = 2;
     static final int BLOCK_INSECURE = 3;
+
+    static final int UNDER_WAY = 0;
+    static final int DISPLACED = 1;
+    static final int DISPLACING = 2;
+    static final int UNANNOUNCED = 3;
 
     static final int VERDICT_ALLOW = 0;
     static final int VERDICT_BLOCK = 1;
@@ -66,9 +71,18 @@ final class Native {
 
     static native int remadeLevel(int held, int before, int now);
 
+    static native boolean openedAnyway(String allowed, String hop);
+    /** What a main-frame request is while {@code underWay} loads and {@code displaced} waits behind it ({@code nav_policy::Asked}). */
+    static native int asked(String target, boolean get, String underWay, boolean user, String displaced);
+
     static native boolean intoPrivateNetwork(String target, String from, boolean userStarted, int level);
 
-    static native int verdict(String url, String top, int kind, int level);
+    static native int verdict(String url, String top, int kind, int level, boolean filtered);
+
+    /** Whether the filter lists apply to the page {@code url}, by the tab's {@code blocking} choices. */
+    static native boolean filtered(String url, String blocking);
+
+    static native boolean popupAllowed(String opener, String blocking);
 
     static native String listed(String url, boolean fromShell, String exceptions);
 
@@ -98,6 +112,11 @@ final class Native {
     static native boolean certAllowed(String url, int primary, byte[] leaf, String exceptions, int level);
 
     static native int popupBurst();
+
+    static native int promptBurst();
+
+    /** Whether a frame's address of another app is offered as a link's is ({@code nav_policy::frame_external}). */
+    static native boolean frameExternal(String url, boolean gesture);
 
     static native int historyShown();
 
@@ -175,9 +194,16 @@ final class Native {
 
     static native String[] themeOrigins(String theme);
 
+    static native String[] siteOrigins(String host, String page);
+
     static native String alwaysVisibleScript();
 
-    static native String tarnPageScript(String source, int view, String levels, int fallback);
+    static native String pageColorScript();
+
+    /** {@code pageColorScript}'s answer as red, green and blue from 0 to 1, or null. */
+    static native float[] pageColor(String answer);
+
+    static native String tarnPageScript(String source, int view, String levels, int fallback, String blocking);
 
     static native String[] siteScripts(String scripts, int view, String levels, int fallback);
 
@@ -186,8 +212,6 @@ final class Native {
     static native String downloadFolder(String name);
 
     static native long burstWindowMs();
-
-    static native void setWorldsSupported(boolean supported);
 
     static native String[] extensionWorlds(String store);
 

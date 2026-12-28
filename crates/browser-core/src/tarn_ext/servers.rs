@@ -116,6 +116,14 @@ pub fn servers(manifest: &Manifest, stored: &[String], policy: &Policy) -> Serve
 }
 
 impl Servers {
+    /// Whether a server in reach here is out of reach in `now`.
+    pub fn loses(&self, now: &Servers) -> bool {
+        if !self.every {
+            return self.granted.iter().any(|u| !now.granted.contains(u));
+        }
+        !now.every || now.level.policy().https_only && !self.level.policy().https_only || now.blocked.iter().any(|h| !self.blocked.contains(h))
+    }
+
     /// The engine's CORS allowlist as WebKit match patterns. They carry no port; the page's rule
     /// list (`rules`) keeps a granted host's other ports out of reach.
     pub fn cors_patterns(&self) -> Vec<String> {
@@ -146,8 +154,8 @@ pub fn question(name: &str, servers: &[String]) -> (String, String) {
         );
     }
     let lines: Vec<String> = servers.iter().map(|s| if on_network(s) { format!("{s} (on your own network)") } else { s.clone() }).collect();
-    let what = if servers.len() == 1 { "this server" } else { "these servers" };
-    (format!("Allow \u{201C}{name}\u{201D} to reach {what}?"), format!("{}\n\nIts own pages could read what {what} sends them.", lines.join("\n")))
+    let (what, sends) = if servers.len() == 1 { ("this server", "sends") } else { ("these servers", "send") };
+    (format!("Allow \u{201C}{name}\u{201D} to reach {what}?"), format!("{}\n\nIts own pages could read what {what} {sends} them.", lines.join("\n")))
 }
 
 #[cfg(test)]

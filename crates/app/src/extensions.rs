@@ -223,6 +223,11 @@ impl Extensions {
         self.verified.insert(path.to_owned());
     }
 
+    /// The next `verify` reads these installs again.
+    pub(crate) fn unverify(&mut self, paths: &[String]) {
+        self.verified.retain(|path| !paths.contains(path));
+    }
+
     pub(crate) fn forget_running(&mut self, private: bool, profile_id: Id) {
         self.running.remove(&(private, profile_id));
     }
@@ -1346,7 +1351,7 @@ impl Browser {
         let ext = self.core.extensions.borrow();
         let extension = ext.apps.iter().chain(ext.unpacked.values()).find(|e| e.key == key);
         if let (Some(extension), Some(rt)) = (extension, self.core.profiles.borrow().get(&(space.private, space.space.profile_id))) {
-            rt.data().open_extension_popup(extension);
+            rt.data().open_extension_popup(extension, None);
         }
     }
 }

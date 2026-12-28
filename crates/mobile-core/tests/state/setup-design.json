@@ -1,0 +1,125 @@
+{
+  "at": 2,
+  "back": {
+    "call": {
+      "act": "back",
+      "do": "setup"
+    },
+    "label": "Back"
+  },
+  "card": null,
+  "colour": null,
+  "count": 7,
+  "groups": [
+    {
+      "rows": [
+        {
+          "call": {
+            "act": "pick",
+            "do": "setup",
+            "ix": 0
+          },
+          "chosen": false,
+          "label": "Glass",
+          "logo": null,
+          "note": "Buttons, tabs and pop-ups of glass"
+        },
+        {
+          "call": {
+            "act": "pick",
+            "do": "setup",
+            "ix": 1
+          },
+          "chosen": true,
+          "label": "Solid",
+          "logo": null,
+          "note": "Flat and quiet"
+        }
+      ],
+      "style": "choice",
+      "title": ""
+    }
+  ],
+  "id": "design",
+  "next": {
+    "label": "Up next",
+    "note": "What the address field searches with. Tarn sends nothing until you search.",
+    "title": "Search with"
+  },
+  "note": "Change it any time in Settings › Themes.",
+  "preview": "Solid",
+  "primary": {
+    "call": {
+      "act": "next",
+      "do": "setup"
+    },
+    "label": "Continue"
+  },
+  "progress": "Step 3 of 7",
+  "skip": {
+    "call": {
+      "act": "skip",
+      "do": "setup"
+    },
+    "label": "Skip"
+  },
+  "stage": {
+    "active": 1,
+    "host": "docs.google.com",
+    "kind": "window",
+    "margin": 8,
+    "pins": [
+      {
+        "brand": "gmail",
+        "color": "#ea4335ff",
+        "icon": "letter:M:#8e8e93ff:#f4f9fdff",
+        "letter": "G"
+      },
+      {
+        "brand": "googlecalendar",
+        "color": "#4285f4ff",
+        "icon": "letter:C:#5e5ce6ff:#f4f9fdff",
+        "letter": "C"
+      },
+      {
+        "brand": "github",
+        "color": "#6e5494ff",
+        "icon": "letter:G:#40c8e0ff:#0f1b28ff",
+        "letter": "G"
+      }
+    ],
+    "radius": 16.0,
+    "tabs": [
+      {
+        "label": "Inbox",
+        "logo": {
+          "brand": "gmail",
+          "color": "#ea4335ff",
+          "icon": "letter:M:#8e8e93ff:#f4f9fdff",
+          "letter": "G"
+        }
+      },
+      {
+        "label": "Weekend trip",
+        "logo": {
+          "brand": "googledocs",
+          "color": "#3b78e7ff",
+          "icon": "letter:D:#bf5af2ff:#f4f9fdff",
+          "letter": "D"
+        }
+      },
+      {
+        "label": "Q4 roadmap",
+        "logo": {
+          "brand": "linear",
+          "color": "#5e6ad2ff",
+          "icon": "letter:L:#e6b800ff:#0f1b28ff",
+          "letter": "L"
+        }
+      }
+    ],
+    "top": false
+  },
+  "thickness": null,
+  "title": "Glass or Solid?"
+}

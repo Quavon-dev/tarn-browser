@@ -69,6 +69,39 @@ pub fn set(store: &Store, profile_id: Id, origin: &str, kind: &str, allow: Optio
 }
 
 /// The answers a site's permission row offers, as stored and as labelled.
+/// The key a permission is remembered under: a frame's own origin only within the page it sat in.
+pub fn permission_origin(origin: &str, top_origin: Option<&str>) -> String {
+    match top_origin {
+        Some(top) => format!("{origin} in {top}"),
+        None => origin.to_owned(),
+    }
+}
+
+/// What happens to a site's request for a permission before the user is asked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Standing {
+    Allow,
+    Refuse,
+    /// Asked; `remember` is whether the answer may be kept.
+    Ask {
+        remember: bool,
+    },
+}
+
+/// A site at Lockdown gets nothing, at Strict it asks each time, at Standard a kept answer holds.
+/// `level` is the stricter of the page's and the asking frame's.
+pub fn standing(store: &Store, profile_id: Id, level: shield::ShieldLevel, key: &str, kind: &str) -> Standing {
+    match level {
+        shield::ShieldLevel::Lockdown => Standing::Refuse,
+        shield::ShieldLevel::Strict => Standing::Ask { remember: false },
+        shield::ShieldLevel::Standard => match store.permission(profile_id, key, kind).ok().flatten().as_deref() {
+            Some("allow") => Standing::Allow,
+            Some("deny") => Standing::Refuse,
+            _ => Standing::Ask { remember: true },
+        },
+    }
+}
+
 pub const DECISIONS: [(&str, &str); 3] = [("allow", "Allow"), ("ask", "Ask"), ("deny", "Deny")];
 
 /// A remembered permission for the page's origin or for a frame embedded in it.
@@ -115,6 +148,22 @@ mod tests {
 
     fn stored(origin: &str, kind: &str, decision: &str) -> (String, String, String) {
         (origin.into(), kind.into(), decision.into())
+    }
+
+    #[test]
+    fn a_kept_answer_holds_only_at_standard_and_for_the_page_it_was_given_on() {
+        use shield::ShieldLevel::{Lockdown, Standard, Strict};
+        let store = Store::open_in_memory().unwrap();
+        let p = store.create_profile("P", "u1", false).unwrap().id;
+        let own = permission_origin("https://a.test", None);
+        set(&store, p, &own, "camera", Some(true)).unwrap();
+        let ask = |level, key: &str| standing(&store, p, level, key, "camera");
+        assert_eq!(ask(Standard, &own), Standing::Allow);
+        assert_eq!(ask(Strict, &own), Standing::Ask { remember: false });
+        assert_eq!(ask(Lockdown, &own), Standing::Refuse);
+        assert_eq!(ask(Standard, &permission_origin("https://a.test", Some("https://b.test"))), Standing::Ask { remember: true });
+        set(&store, p, &own, "camera", Some(false)).unwrap();
+        assert_eq!(ask(Standard, &own), Standing::Refuse);
     }
 
     #[test]

@@ -21,6 +21,338 @@ Reference: <files of the clients that have it, e.g. crates/app/...>.
 
 ## Open
 
+### A mark on a space with its own sign-ins (2026-12-28)
+
+What it does: a key beside the space's name shows that it keeps cookies and site data of its own.
+Shared API: `browser_core::space_card::SEPARATE_MARK`; `Space::data_store_uuid` says which space.
+Reference: `desktop/src/sidebar.rs` (`separate_mark`), `crates/app/src/sidebar.rs`, `linux/src/ui.rs`.
+
+- [x] macOS, Windows, Linux
+- [ ] iOS — `crates/mobile-core/src/state.rs` and `mobile/ios/Tarn`; the list in Settings says it in words
+- [ ] Android — as iOS, in `mobile/android/host`
+
+### Downloads, today and drop spots in the sidebar (2026-12-26)
+
+What it does: the downloads open inside the sidebar over their button. The calendar is one row that
+names the next event and when it comes; opened, it shows the rest of the day as a line of time with
+the picked or next event and Join below. While a tab is dragged, spots at the sidebar's foot bookmark
+it, which keeps it open, or move it to the space used last; both can be undone.
+Shared API: `browser_core::calendar::{Reads::time_line, TimeLine}`,
+`browser_core::tabs::Model::last_target`, `browser_core::undo::Away`.
+Reference: `desktop/src/sidebar/downloads.rs`, `desktop/src/sidebar/today.rs`,
+`desktop/src/sidebar.rs` (`drop_spots`), `desktop/src/drag.rs` (`Spot`).
+
+- [x] macOS, Windows, Linux — the Rune desktop shell
+- [ ] iOS — `mobile/app`: the calendar's rows and a tab held in the list; downloads as a sheet stay
+- [ ] Android — as iOS
+
+### Slim notices on glass (2026-12-27)
+
+What it does: the one-line bars for a refused pop-up, a page that does not answer and a link that
+opens another app are glass over a secure page (`AGENTS.md`, "Slim notices on glass"). Every other
+notice and question stays opaque.
+Shared API: `browser_core::floating::slim_notice_pane`, which is `site_card_pane` on a secure page and
+the opaque fill on every other; it takes the same `SiteCard` and list of colours.
+Reference: `desktop/src/themes.rs` (`slim_look`, `surface`), `desktop/src/state/safety.rs` (`Slim`,
+`poll_slim`), `desktop/src/safety.rs` (`bar`). Opaque while a bar moves, changes its size or a button
+on it still waits, as a waiting button is drawn at half strength.
+
+- [x] macOS, Windows, Linux — the Rune desktop shell
+- [ ] iOS — `mobile/app`: after the site card on glass below, whose blur it needs
+- [ ] Android — as iOS
+
+### Site card on glass (2026-12-26)
+
+What it does: the card the shield opens is glass over the page (`AGENTS.md`, "Site card on glass").
+Shared API: `browser_core::floating::{SiteCard, SITE_GLASS, site_card_pane}`; the client lists every
+colour it draws on the card with the fills under it, and says whether it blurs the whole page there.
+Reference: `desktop/src/themes.rs` (`SiteLook`, `site_look`, `site_surface`), `desktop/src/safety.rs`.
+The light scheme's green stays below 4.5:1 even on white: a card that draws it stays opaque. The blur
+is 130 points wide: at half of that a letter as tall as the card can still be read.
+
+- [x] macOS, Windows, Linux — the Rune desktop shell
+- [ ] iOS — `mobile/app/src/ui/mac/popovers.rs`; the native app's site card in `mobile/ios/Tarn`
+- [ ] Android — `mobile/android/host/src/main/kotlin/dev/tarn/android/cards/SiteCard.kt`
+
+### The question about a page that does not respond, at Lockdown (2026-12-26)
+
+What it does: a page at Lockdown that stopped responding brings the same question as any other page.
+Nothing runs in the page's own world for it.
+Shared API: `engine::lifecycle::Hang`; only the client's answer to its ping changes.
+Reference: `crates/engine/src/webview.rs` (`ping`), `crates/engine/src/chromium/view.rs` (`ping`),
+`crates/engine/src/osr.rs` (`ping`).
+
+- [x] macOS, Windows, the Rune desktop shell
+- [ ] Linux — `linux/webkit/src/scripts.rs`: `"ping"` goes through `run`, which answers at once at Lockdown
+- [ ] iOS — `mobile/ios/src/scripts.rs`: as Linux
+- [ ] Android — `TarnWebView.java`: as Linux; the WebView runs no script at Lockdown, so it needs a way without one
+
+### The library's new pages (2026-12-25)
+
+What it does: the pages of the library lie on grounds of their own (a pale mountain, warm paper for
+notes, a dotted board for easels) under a floating bar that names each page, with a large title and
+an empty state. A theme derives the grounds from its own colours; High Contrast keeps one colour.
+Bookmark folders are cards with the icons of what is inside, over the pages; a site without an icon
+gets its letter on a colour of its own. Downloads lie under their day, each file on the colour of its
+kind; a running one says about how long it still takes. The history runs day by day, evening first,
+with a site's pages read in a row together; the last seven days stand over it, and one picked shows
+alone until All Days. An open note lies on paper beside the list of notes, warm in Tarn's own themes, and
+stays there once it is saved; where there is no room for both, a way back leads to the list.
+A snippet's name stands on a key beside its text.
+Shared API: `browser_core::pages::{Ground, ground, surface, letter_tile, notebook, key_cap}`,
+`browser_core::bookmarks::{inside, summary, step_among_alike}`,
+`browser_core::library::{when, time_left}`, `browser_core::glyphs::file_colour`,
+`browser_core::history_days::{days, week, SKY}`.
+Reference: `desktop/src/library/frame.rs`, `desktop/src/library/marks.rs`, `desktop/src/library/downloads.rs`,
+`desktop/src/library/history.rs`, `desktop/src/library/notebook.rs`,
+`desktop/src/library/snippets.rs`, `desktop/src/library/view.rs`, `desktop/src/backdrop.rs` (`ground`).
+
+- [x] macOS, Windows, Linux — the Rune desktop shell
+- [ ] iOS — `mobile/app`: the library's pages, laid out for touch
+- [ ] Android — as iOS
+
+### Colours of two spaces blend while swiping, and a download ring (2026-12-25)
+
+What it does: swiping between two spaces with themes of their own mixes their colours, following the
+fingers; a private space never takes part. A ring around the downloads' button fills while downloads
+run, stays empty while a size is unknown, and ends in a check mark for a moment once the last one is
+saved. With Reduce Motion the colours change once the fingers let go and the ring does not animate.
+Shared API: `browser_core::theme::Tokens::blend`, `browser_core::library::{ring, Ring, SAVED_FOR}`.
+Reference: `desktop/src/swipe.rs` (`pull_space`, `let_go_space`), `desktop/src/themes.rs` (`tokens`),
+`desktop/src/sidebar.rs` (`downloads_button`).
+
+- [x] macOS, Windows, Linux — the Rune desktop shell
+- [ ] iOS — `mobile/app`: the swipe between spaces, the downloads' button
+- [x] Android — `crates/mobile-core/src/state.rs` (`blend`), `crates/mobile-core/src/scripts.rs` (`ring`)
+
+### A calendar event with a question (2026-12-25)
+
+What it does: with Attach calendar events on (its own switch, off by default), the chat lists what is
+left of today's events, and the one the user picks goes with the question: title, date, times and
+place, without links or notes. Such a chat is never saved.
+Shared API: `browser_core::ai_features::AiFeature::Calendar`, `browser_core::calendar::as_pill`.
+Reference: `desktop/src/state/assistant.rs` (`choose_event`, `attach_event`), `desktop/src/assistant.rs` (`event_menu`).
+
+- [ ] macOS — `crates/app/src/assistant.rs`; the Rune desktop shell has it
+- [ ] Linux — `nsh-shared/src/assistant.rs` with the client's `nsh_shared::calendar::Source`; the Rune desktop shell needs a reader of its own
+- [ ] iOS — the same, in `mobile/app`
+- [ ] Android — the same, in `crates/mobile-core/src/assistant.rs`
+
+### One pop-up per click (2026-12-24)
+
+What it does: each click opens one pop-up, however quickly the user clicks, in place of 3 in 10
+seconds; a second one from the same click, or one without a click, shows the blocked pop-up notice.
+Shared API: `engine::view_policy::PopupTurn`.
+Reference: `crates/engine/src/osr.rs` (`open_link`, `mouse_button`, `key`).
+
+- [ ] macOS — WebKit and Chromium's own views, which get the clicks themselves; offscreen Chromium pages have it
+- [ ] Windows — `crates/engine/src/chromium/view.rs`; the Rune desktop shell has it, not tried on a Windows machine
+- [x] Linux — `linux/webkit/src/lib.rs` (`turns`), for both shells; WebKitGTK does not tell a link the user opens with a modifier or the middle button from a script's, so it uses the click up
+- [ ] iOS — `mobile/ios/src/handler.rs`
+- [ ] Android — `TarnWebView.java`
+
+### A page's request for your location (2026-12-23)
+
+What it does: a page that asks where you are gets Tarn's own question, as for the camera, and an
+answer kept for the site only at Standard. Before, every page was refused.
+Shared API: `engine::PromptKind::Location`, `engine::Event::Prompt`,
+`browser_core::permissions::standing` with the kind `location`.
+Reference: `crates/engine/src/chromium/location.rs`, `crates/engine/src/osr.rs` (`Permissions`),
+`crates/engine/src/delegates.rs` (`location_permission`), `desktop/src/safety.rs`.
+
+- [x] macOS — WebKit asks from macOS 27, where `WKUIDelegate` has the call; Chromium on every version
+- [x] Windows — `crates/engine/src/chromium/view.rs`; not tried on a Windows machine
+- [x] Linux — `linux/webkit/src/lib.rs` (`permission`). The Rune desktop shell asks too; only its Chromium development build refuses every page, since Chromium's only source on Linux is Google's service, which stays off
+- [ ] iOS — `webView:requestGeolocationPermissionForOrigin:initiatedByFrame:decisionHandler:` (iOS 27) in `mobile/ios`, and `NSLocationWhenInUseUsageDescription` in `mobile/app/nsh.json`
+- [x] Android — `TarnWebView.java` (`onGeolocationPermissionsShowPrompt`)
+
+### Cancel button while picking an element (2026-12-23)
+
+What it does: while Zap Element or Capture Element waits for a click, the line over the page has a
+Cancel button besides Esc.
+Shared API: `engine::page_scripts::STOP_PICKING`, `engine::WebView::stop_picking`.
+Reference: `desktop/src/picker.rs`.
+
+- [x] macOS
+- [ ] Windows — `view_windows.rs` has `stop_picking`; `crates/app/src/zaps.rs` shows no line to put the button on
+- [ ] Linux — run the script from `linux/webkit` and add the button in `linux/src/ui/tools.rs`
+- [ ] iOS — run the script in `mobile/ios` and add the button in `mobile/app/src/ui/panels.rs`
+- [ ] Android — the same through `TarnWebView`
+
+### Search for selected text (2026-12-25)
+
+What it does: the menu of text selected on a page has "Search with" the user's search engine, which searches for its first
+200 characters in a new tab of the same space, always as a search and never as an address or a bang. Not at Lockdown or in a
+burner tab.
+Shared API: `browser_core::command::{search_label, selection_search}`; on mobile the view's `searchMenu` prop and
+`searchSelection` event, which `mobile_core`'s `Shell::search_selection` answers.
+Reference: `mobile/ios/src/handler.rs` (`search_element`), `mobile/ios/src/scripts.rs` (`search_selection`).
+
+- [ ] macOS — the page's menu in `crates/app`, for WebKit and Chromium; the Rune desktop shell has it
+- [ ] Windows — the same as macOS on Chromium
+- [ ] Linux — the `context-menu` of `linux/webkit`; the Rune desktop shell has it
+- [ ] iOS — the native app has it and does not ship yet ("iOS's native app"); `CHANGELOG.md` names it with the first
+  client that ships it
+- [x] Android — the text selection action mode of `PageView`
+
+### The "Not Secure" mark from the page's commit on (2026-12-24)
+
+What it does: the address is marked as not secure from the commit of a page over plain HTTP or under a certificate
+the user trusted on, also while it still loads. A certificate warning, a page that could not be loaded and one that has not
+committed yet show only the host, without mark or lock; the card says what is wrong.
+Shared API: `browser_core::command::Connection`, which the Rune desktop shell uses; `browser_core::command::address` says whether an address is plain.
+Reference: `crates/mobile-core/src/shell.rs` (`loaded`, `not_secure`).
+
+- [ ] macOS — `crates/app/src/toolbar.rs` (`address_text`) judges the address alone
+- [ ] Windows — the same as macOS
+- [ ] Linux — `linux/src/ui.rs` and `linux/src/ui/chrome.rs` judge the address alone (`display_host`, `address`)
+- [x] iOS
+- [x] Android
+
+### Split views after a restart (2026-12-25)
+
+What it does: the split views of every space, with their dividers, come back after a restart. One with a private tab is
+never kept.
+Shared API: `browser_core::split::Splits::kept` and `restored`.
+Reference: `crates/mobile-core/src/shell.rs` (`restore_splits`, `keep_splits`).
+
+- [ ] macOS — `Browser::splits` in `crates/app/src/browser.rs`; a split belongs to one window
+- [ ] Windows — the same as macOS
+- [ ] Linux — `linux/src/browser.rs`
+- [ ] iOS — the native app has it and does not ship yet ("iOS's native app")
+- [x] Android
+
+### A download address on the local network typed into a new tab (2026-12-25)
+
+What is missing: the address of a file on a local server, typed into a new tab, is refused as a download, as no page
+of that server has opened yet. Letting it through touches a protection (threat model S10, S11), so it stays as it is until a
+maintainer decides.
+
+- [ ] Android
+
+### Service workers and Add to Home Screen on iOS (2026-12-24)
+
+What it does: a page may keep a service worker and be added to the home screen. WKWebView allows both only with Apple's
+default-browser entitlement (`docs/mobile-plan.md`, "iOS as the default browser").
+Shared API: none yet.
+Reference: none yet.
+
+- [ ] iOS — after Apple has approved the entitlement
+
+### An extension's menu entries after a restart (2026-12-24)
+
+What it does: entries an extension adds with `contextMenus.create` are there again after Tarn restarts. An extension creates
+them once, when it is installed, so today they are missing from the page menu until its background page adds them again.
+Shared API: to add in `browser_core::tarn_ext`: the router keeps `menus` in memory only; store them per profile and install,
+and drop them with the extension.
+Reference: none yet.
+
+- [ ] macOS
+- [ ] Windows
+- [ ] Linux
+- [ ] iOS
+- [ ] Android
+
+### iOS's native app (2026-12-24)
+
+What it does: the iPhone's and iPad's screens are drawn in Swift and SwiftUI instead of NSH, over the same commands and parts as
+Android's. It is built with `mobile/ios/Tarn.xcodeproj` and does not ship yet; releases still package `mobile/app`. As on Android, closing the private space
+or a burner tab there stops its downloads, the private space after asking; in `mobile/app` they go on.
+Shared API: `mobile_core::session::Session`, `mobile/ios/Tarn/Core/tarn.h`.
+Reference: `mobile/android/host/src/main/kotlin/dev/tarn/android` (the same screens in Kotlin), `mobile/app/src/ui`.
+
+- [ ] iOS — to do: the switch of CI and releases to the Xcode project
+
+### Floating glass chrome and the lake start page (2026-12-23)
+
+What it does: the bar, menu, site card, tab overview and search float over the page as glass in the
+theme's colours, a theme is picked from the page menu, and the start page can draw a mountain lake in
+the theme's colours (Settings › Appearance › Backdrop). Address bar style, tab cards, shrinking and a left-handed bar are switches in
+Settings › Appearance. On desktop the start page's Themes and Shield buttons show when the pointer
+or the keyboard comes to its bottom right corner.
+Shared API: `browser_core::floating`, `browser_core::theme_library::{offers, take, set_lake, backdrop_tone, facing}`, `backdrop::Scene::ink`,
+`browser_core::prefs::{PLUS_BAR, TAB_CARDS, SHRINK_BAR, LEFT_HANDED}`, `browser_core::sidebar::start_favourites`,
+`Theme::floating` in `nsh-shared`.
+Reference: `crates/app/src/float.rs`, `mobile/app/src/ui/phone.rs`, `mobile/app/src/ui/gesture/bar.rs`, `mobile/ios/src/webkit.rs` (`set_covered`).
+
+- [x] macOS — on macOS 26 over WebKit pages; Chromium tabs and earlier systems keep the page beside the sidebar
+- [x] Windows — beside the page, see-through over the start page (`docs/windows-plan.md` §8)
+- [ ] Linux — the same shapes, solid, in `linux/src/ui`
+- [ ] iOS — iPhone has it; the iPad's sidebar, toolbar and start page have it in the native app only, which does
+  not ship yet
+- [x] Android — `mobile/android/host/src/main/kotlin/dev/tarn/android/glass`, on phones and tablets
+
+### Clear Site Data in the site card (2026-12-24)
+
+What it does: "Clear Site Data…" in the site card asks, then deletes the cookies, storage and caches of the site of the page, the
+elements hidden there and the certificates trusted for it, and loads the page again.
+Shared API: `mobile_core`'s `Shell::clear_site`, the web view command `clearSite` and event `siteCleared` (`docs/mobile-plan.md` §2).
+Reference: `crates/app/src/browser/events.rs` (`clear_site`), `TarnWebView.clearSite`.
+
+- [x] macOS
+- [x] Windows
+- [ ] Linux — `linux/src/browser` and the site card
+- [ ] iOS — `clearSite` in `mobile/ios/src/component.rs` (`WKWebsiteDataStore`, as `engine::DataStore::clear_site_data`) and the row in `mobile/app/src/ui/panels.rs`
+- [x] Android
+
+### Trying a failed download again (2026-12-23)
+
+What it does: a download that failed keeps its address, and Try Again in the downloads list loads it
+once more through the tab's normal download checks. Only a plain GET of a web address, never a form.
+Shared API: `engine::downloads::retry_url`, `browser_core::library::retry`.
+Reference: `crates/app/src/downloads.rs` (`retry_download`), `linux/src/browser/pages.rs` (`retry_download`).
+
+- [x] macOS
+- [x] Windows
+- [x] Linux
+- [ ] iOS — `crates/mobile-core/src/scripts.rs` (`download`) keeps the file name where the desktop clients keep the address; send the address and method with `failed` from `mobile/ios/src/transfers.rs` and add the button in `mobile/app/src/ui/panels.rs`
+- [ ] Android — the same, with the address from `Downloads.java`
+
+### Opening a pop-up over the limit once (2026-12-23)
+
+What it does: the notice for a pop-up refused over the limit of 3 in 10 seconds offers to open it once.
+Shared API: `engine::nav_policy::popup_blocked_notice`, `engine::view_policy::POPUP_BURST`.
+Reference: `crates/app/src/browser/events.rs` (`Event::PopupBlocked`), `linux/src/browser.rs` (`blocked`).
+
+- [x] macOS
+- [x] Windows
+- [x] Linux
+- [ ] iOS — the notice shows without the offer; set `open_offer` for the reason `popup_limit` in `crates/mobile-core/src/events.rs`
+- [ ] Android — the same; `onCreateWindow` does not know the address yet, so the pop-up's address has to be caught without opening it
+
+### Closing a pop-up tab that only downloaded a file (2026-12-23)
+
+What it does: a tab a page opened whose first load became a download closes and the opener comes back,
+instead of a blank tab staying in front.
+A pop-up opened empty and then sent to the file (`window.open('')`) closes too on macOS with WebKit,
+except at Lockdown; the other engines keep it open.
+Shared API: `engine::Event::OnlyDownloaded`, `browser_core::tabs::Model::after_popup`.
+Reference: `crates/engine/src/delegates.rs` (`became_download`), `crates/app/src/browser/context.rs` (`close_popup`).
+
+- [ ] macOS — done on WebKit; Chromium tabs keep the blank tab, because a CEF download may not outlive its browser: hide the browser until the download ends, then send the event from `crates/engine/src/chromium/downloads.rs`
+- [ ] Windows — the same as macOS on Chromium
+- [x] Linux
+- [x] iOS
+- [x] Android
+
+### Everyday page fixes (2026-12-23)
+
+What it does: Retry loads the address that failed; a notice goes with its page; a tab that waits for an
+answer has a badge; camera and microphone can be denied for good; a refused sign-in says so and
+keeps the user name; a refused address scheme is named; a page's Print button prints; a dropped file
+opens.
+Shared API: `browser_core::page_ops::retry`, `browser_core::prompts::{remembered, WRONG_SIGN_IN}`,
+`engine::view_policy::SIGN_IN_STOPPED`, `engine::nav_policy::{link_open, scheme_blocked_notice}`.
+Reference: `crates/app/src/browser/events.rs` (`retry_failed`, `queue_prompt`), `crates/app/src/browser.rs`
+(`PageState::turn_page`, `drop_files`), `crates/app/src/sidebar.rs` (`waiting_badge`),
+`crates/app/src/content.rs` (`question`), `crates/engine/src/delegates.rs` (`print_frame`).
+
+- [x] macOS
+- [ ] Windows — built from the same code, not run there: check the sign-in and scheme notices. `Browser::drop_files` does nothing there until a drag from a Chromium page (a `DownloadURL` drag too) is refused as `is_own_drag` does in `vendor/gpui/src/platform/mac/window.rs`
+- [ ] Linux — `linux/src/ui.rs` (Retry, sign-in text, badge), `linux/src/browser.rs` (notices, remembered answers), `linux/webkit/src/lib.rs` (`authenticate`: wrong-password state and stop notice; blocked schemes; WebKitGTK's `print` signal; `link_open` in place of its own click test); a file drop target. The Rune desktop shell has the Print button and the file drop
+- [ ] iOS — `mobile/app/src/ui/bars.rs` (Retry), `nsh-shared/src/question.rs` (sign-in text), the tab list's badge; `mobile/ios/src/handler.rs` (wrong-password state, stop notice, `RejectProtectionSpace`), `mobile/ios/src/component.rs` (scheme notice)
+- [ ] Android — Retry and the remembered answers are done; still missing: a page's own Print button, the badge of a waiting tab (`crates/mobile-core/src/state.rs`), the wrong-password text and the stop notice (`TarnWebView.onReceivedHttpAuthRequest` counts the attempts), the notice for a refused scheme (`mobile/android/rust/src/policy.rs`) and a drop target for files
+
 ### Chromium and Safari extensions in a space with its own sign-ins (2026-12-24)
 
 What it does: a space can keep its own cookies and site data. On macOS its tabs always open in
@@ -31,9 +363,9 @@ Reference: `crates/engine/src/chromium` (Windows: one Chromium profile per store
 
 - [ ] macOS — one Chromium profile per store in place of the only one, with its cookie bridge; Safari extensions loaded into each store of the profile
 - [ ] Windows — `cookies` calls answered from the store of the tab they concern
-- [ ] Linux — the same in `linux/src/extensions/mod.rs` (`cookies`)
-- [ ] iOS — the same in `mobile/app/src/extensions.rs`
-- [ ] Android — the same in `mobile/app/src/extensions.rs`
+- [ ] Linux — the same in `linux/webkit/src/extensions/mod.rs` (`cookies`)
+- [ ] iOS — the same in `crates/mobile-core/src/extensions.rs`
+- [ ] Android — the same in `crates/mobile-core/src/extensions.rs`
 
 ### Local password suggestions (2026-12-20)
 
@@ -43,9 +375,10 @@ saved login, or add one. Settings offers a per-profile import from Safari. Off b
 Shared API: `browser_core::passwords` (vaults), `engine::logins` (origins, usernames and the export
 reader), `browser_core::palette::Command::FillPassword` with `State::passwords`.
 Reference: `crates/app/src/settings/privacy.rs`, `crates/app/src/passwords.rs`,
-`crates/engine/src/passwords.swift`.
+`crates/engine/src/passwords.swift`; in the Rune shell `desktop/src/passwords.rs` and
+`desktop/src/settings/protection.rs`.
 
-- [x] macOS WebKit
+- [x] macOS WebKit, in today's app and the Rune shell
 - [ ] macOS Chromium and Windows — CEF integration and secure account storage
 - [ ] Linux — integrate WebKitGTK and the system secret service
 - [ ] iOS — native credential picker and storage
@@ -64,7 +397,7 @@ Reference: `crates/app/src/toolbar.rs` (`toolbar_hides`, `toolbar_hidden`), `cra
 - [x] Windows
 - [ ] Linux — fold the bar in `linux/src/ui` while the switch is on and offer the palette command in `linux/src/ui/tools.rs`
 - [ ] iOS — the iPad Mac layout's toolbar in `mobile/app/src/ui/mac/toolbar.rs`, with a pointer at the top edge
-- [ ] Android — the same in `mobile/app/src/ui/mac/toolbar.rs`
+- [ ] Android — the tablet's toolbar in `mobile/android/host/src/main/kotlin/dev/tarn/android/tablet/Toolbar.kt`, with a pointer at the top edge
 
 ### Dragging a finished download out of the downloads list (2026-12-07)
 
@@ -111,10 +444,11 @@ to continue to the site, for one host, port and certificate in one profile, as h
 certificate exception describes (threat model S7).
 Shared API: `browser_core::cert_error::{CertPage, Exception, exceptions}`,
 `store::Store::cert_exceptions`.
-Reference: `crates/app/src/blocking.rs`, `mobile/app/src/cert.rs`, `mobile/app/src/ui/cert.rs`.
+Reference: `crates/app/src/blocking.rs`, `crates/mobile-core/src/cert.rs`, `mobile/app/src/ui/cert.rs`.
 
 - [x] macOS
-- [x] Windows
+- [x] Windows — in the Rune desktop shell too, with the same Windows Hello or password check; neither
+  shell's check has run on a Windows PC yet
 - [ ] Linux — `NetworkSession::allow_tls_certificate_for_host` (pinned `webkit6` 0.6.1) takes the
   exact certificate and holds for one network session, and Tarn already keeps one per profile and a
   separate one for the private space, so profile scope and never in a private space are possible.
@@ -137,7 +471,7 @@ Reference: `crates/app/src/address.rs`.
   `linux/src/ui.rs` completes only when one character was added at the end; needs the caret from
   NSH (GTK's editable has it) upstream
 - [ ] iOS — completes only after a character typed at the end, as Linux: NSH's `onChangeText` carries no caret or edit kind, and `onPaste` has side effects on iOS and arrives late on Linux; needs the caret or edit kind with `onChangeText` in NSH
-- [ ] Android — as iOS
+- [ ] Android — completes only after a character typed at the end: `type` hands `Session` the text without the caret, which Compose knows (`phone/Field.kt`)
 
 ### A tab keeps its live page when it moves to another window (2026-12-05)
 
@@ -150,9 +484,9 @@ Reference: `crates/app/src/tear_off.rs`, `crates/app/src/link_peek.rs` (`link_pe
 - [x] Windows
 - [ ] Linux — an NSH native component cannot hand its `WebKitWebView` to another, so
   `linux/src/ui.rs` (`open_window`), `linux/src/browser/link_peek.rs` and the mini window load the
-  page again; GTK 4 can reparent the widget, so this needs a way in NSH or `linux/src/webview` to
+  page again; GTK 4 can reparent the widget, so this needs a way in NSH or `linux/webkit` to
   give one component's view to another
-- [ ] iOS — Open in Tarn of the mini window moves its live page; Open in Tab of a link peek (`mobile/app/src/link_peek.rs`, `peek_to_tab`) loads the page again, so a peeked page's dialog is declined instead of moving to a tab with it; the `TarnWebView` inner could be re-keyed to the new tab's component
+- [ ] iOS — Open in Tarn of the mini window moves its live page; Open in Tab of a link peek (`crates/mobile-core/src/link_peek.rs`, `peek_to_tab`) loads the page again, so a peeked page's dialog is declined instead of moving to a tab with it; the `TarnWebView` inner could be re-keyed to the new tab's component
 - [ ] Android — Open in Tarn of the mini window adopts its live page and history; Open in Tab of a link peek loads the page again, as on iOS
 
 ### Drag bookmarks in the sidebar (2026-12-05)
@@ -167,7 +501,7 @@ Reference: `crates/app/src/sidebar.rs` (`bookmark_drag`, `DraggedBookmark`), `cr
 - [x] Windows — shared code, not yet built or run on Windows
 - [x] Linux — Move Up and Move Down in the Library's Move to Folder editor
 - [ ] iOS — pointer drag and Move Up and Move Down are done; a touch long-press drag, of bookmarks as of tab rows and tiles, is not built yet: NSH 0.11's `drag_value` starts one by finger after a long press
-- [ ] Android — as iOS
+- [x] Android — the tablet's sidebar, by touch and pointer
 
 ### Haptics on desktop trackpads (2026-12-03)
 
@@ -175,11 +509,13 @@ What it does: a haptic trackpad answers a toggle, a closed tab, Reload, a copy o
 address with a tap, as iOS and Android do; Settings › Appearance › Haptics switches it off.
 Shared API: `browser_core::haptics` (events and their kind), `browser_core::prefs::HAPTICS`.
 Reference: `nsh-shared/src/haptics.rs`, the `play` call sites in `mobile/app/src/ui`.
+The Rune desktop shell also taps once when a dragged tab or folder snaps into the Favorites, a
+folder, a group or a split (`browser_core::sidebar_lines::Snap`).
 
 - [x] macOS — `platform::haptics`, Haptics row in Appearance › Motion
 - [ ] Windows — haptic touchpads through `Windows.Devices.Haptics`, with the same row
-- [x] iOS
-- [x] Android
+- [x] iOS — the tap of a dragged tab is open
+- [x] Android — as iOS
 
 ### Extension servers (2026-12-03)
 
@@ -191,10 +527,9 @@ Reference: `crates/engine/src/tarn_webkit.rs` (`ExtensionPage::set_servers`), `c
 (`refresh_servers`, `ask_servers`), `crates/app/src/settings/extensions.rs` (`extension_servers`).
 
 - [x] macOS
-- [ ] Windows — CEF: `cef_add_cross_origin_whitelist_entry` per granted server for the page's origin,
-  removed on revoke, and the install's rules (`Servers::rules`) for the page's requests in
-  `crates/engine/src/chromium`; then drop the `cfg(windows)` refusals in `crates/app/src/tarn_ext.rs`
-  and show the Settings list
+- [ ] Windows — a gap until CEF can let one origin read one server (`docs/windows-plan.md` §8); then
+  drop the `cfg(windows)` refusals in `crates/app/src/tarn_ext.rs` and `native::PAGE_SERVERS` in
+  `desktop/`, and show the Settings list
 - [x] Linux
 - [x] iOS
 - [x] Android — private network only; cross-origin reads are a gap (`docs/mobile-plan.md`)
@@ -247,14 +582,11 @@ Reference: `crates/app/src/link_peek.rs` (`open_mini_window`, `link_peek_to_tab`
 - [x] macOS
 - [x] Windows
 - [x] Linux
-- [ ] iOS — iPad only (phones: gap in `docs/mobile-plan.md`): the mini window's scene and the
-  routing are built (`mobile/ios/src/mini_window.rs`, `Shell::open_app_links`), and the setting
-  shows once links arrive (`platform::RECEIVES_LINKS`); still
-  missing is receiving `http(s)` links at all, which iOS hands only to a browser holding Apple's
-  default-browser entitlement (`com.apple.developer.web-browser`) and which NSH's link handler
-  passes on only for schemes an app claims, then handing them to `platform::take_links`; and a
-  second scene, which needs `UIApplicationSupportsMultipleScenes` in the scene manifest NSH writes
-  (`nsh.json` may not set `UIApplicationSceneManifest`)
+- [ ] iOS — iPad only (phones: gap in `docs/mobile-plan.md`): the native app opens the window for
+  a link it is handed (`appLink`, `mobile/ios/src/mini_window.rs`). iOS hands `http(s)` links only
+  to a browser holding Apple's default-browser entitlement (`com.apple.developer.web-browser`);
+  once Tarn holds it, set `mobile_core::device::RECEIVES_LINKS` for iOS so the setting shows.
+  Before that, move its title clear of the window controls iPadOS 26 draws over that corner
 - [x] Android
 
 ### Ask by voice (2026-12-07)
@@ -309,8 +641,11 @@ Shared API: `browser_core::palette::Command::{ToggleInspector, MoveInspector}`,
 `engine::WebView::{toggle_inspector, move_inspector}`, `engine::view_policy::dock`.
 Reference: `crates/engine/src/chromium/view.rs` (`TarnBrowserViewDelegate`, `relayout`).
 
+- [ ] macOS — the Rune desktop shell opens DevTools in a window of its own, which Move Inspector to
+  Other Side puts at the screen's edge (`OsrView::move_inspector`)
 - [ ] Windows — DevTools still opens in a window of its own (`on_before_dev_tools_popup`); docking
-  needs the inspector browser as a second child window placed by `relayout`
+  needs the inspector browser as a second child window placed by `relayout`; the Rune desktop shell
+  has no Move Inspector there either
 - [x] Linux — Show or Hide Inspector; Move Inspector to Other Side is a documented gap, `docs/nsh-plan.md`
 - iOS and Android have no web inspector in the app.
 
@@ -352,11 +687,11 @@ What it does: when the page's own site asks for a TLS client certificate, a tab-
 the certificates the user has that the server accepts and sends only the one they pick; Cancel
 sends none and the page loads as it would without one. Other sites never get to ask.
 Shared API: `engine::PromptKind::ClientCertificate { names }`, `engine::Prompt::choose(index)`;
-NSH clients use the `"certificate"` kind with `browser_core::prompts::{Prompt::ask, meaning}` and
+NSH clients use the `"certificate"` kind with `browser_core::prompts::{title, meaning}` and
 `browser_core::glyphs::glyph`, and `view_policy::may_ask_credentials` for the origin check.
 Reference: `crates/engine/src/delegates.rs` (`auth_challenge`, `keychain_identities`),
 `crates/engine/src/chromium/view.rs` (`on_select_client_certificate`, `ask_certificate`),
-`crates/app/src/content.rs` (`prompt_card`), `crates/app/src/browser/events.rs`
+`crates/app/src/content.rs` (`question`), `crates/app/src/browser/events.rs`
 (`choose_certificate`).
 
 - [x] Windows — same code in `crates/app` and the Chromium engine

@@ -58,6 +58,7 @@ pub struct Row {
     pub id: Id,
     pub title: String,
     pub preview: String,
+    pub updated: i64,
 }
 
 /// The list for `query`: every note when it is blank, else notes whose title or text contains it
@@ -77,7 +78,8 @@ pub fn sorted(notes: &[Note], query: &str, sort: Sort) -> Vec<Row> {
         })
         .collect();
     found.sort_by_key(|(in_body, _)| *in_body);
-    let mut rows: Vec<(bool, Row)> = found.into_iter().map(|(in_body, n)| (in_body, Row { id: n.id, title: title(n), preview: preview(n) })).collect();
+    let mut rows: Vec<(bool, Row)> =
+        found.into_iter().map(|(in_body, n)| (in_body, Row { id: n.id, title: title(n), preview: preview(n), updated: n.updated })).collect();
     if sort == Sort::Title {
         rows.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.title.to_lowercase().cmp(&b.1.title.to_lowercase())));
     }

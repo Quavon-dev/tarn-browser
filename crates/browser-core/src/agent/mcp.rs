@@ -346,7 +346,7 @@ fn tools() -> Value {
         tool(
             "screenshot",
             "Screenshot",
-            "A PNG of the visible page, for what snapshot cannot tell. `small` makes it 640 pixels wide instead of 1280 (752 on Linux), which costs less; with `changes`, no picture when it looks as in this tab's last screenshot. Refused while the page shows a secret.",
+            "A PNG of the visible page, for what snapshot cannot tell. `small` makes it 640 pixels wide instead of 1280, which costs less; with `changes`, no picture when it looks as in this tab's last screenshot. Refused while the page shows a secret.",
             schema(json!({ "tab": tab, "small": { "type": "boolean" }, "changes": { "type": "boolean" } }), &["tab"]),
             true,
             false

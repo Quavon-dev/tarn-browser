@@ -5,7 +5,8 @@
 //! face and it turns over. Neither GPUI nor NSH transforms an element in 3D, so the card is projected
 //! pixel by pixel.
 
-const TILT: f32 = 0.2;
+/// How far the card leans at its edge, in radians.
+pub const TILT: f32 = 0.2;
 /// The eye's distance from the card, in pixels.
 const EYE: f32 = 1500.;
 

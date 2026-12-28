@@ -8,7 +8,7 @@
 
 use std::rc::Rc;
 
-use store::{Id, Snippet};
+use store::{Id, Snippet, Store};
 
 use crate::{Core, WebsiteData};
 
@@ -23,11 +23,14 @@ pub const NOTE: &str = "Type ;name in the address or command bar to put a snippe
 pub const NAME_RULE: &str = "Lowercase letters, digits, - and _, up to 32.";
 /// The notice when Insert Snippet found no text field with the focus.
 pub const NO_FIELD: &str = "Click a text field on the page first";
+pub const NO_FIELD_TOUCH: &str = "Tap a text field on the page first";
 /// The notice when Insert Snippet runs on a Lockdown page, where no script of Tarn's runs.
 pub const NO_INSERT: &str = "Snippets cannot be typed into a Lockdown page";
 pub const NO_ANSWER_INSERT: &str = "Answers cannot be typed into a Lockdown page";
 /// The notice when the tab left the page Insert Snippet opened on before a snippet was picked.
 pub const PAGE_CHANGED: &str = "The page changed, so the snippet was not typed";
+/// What a private space or burner tab shows in place of snippets.
+pub const PRIVATE: &str = "Snippets belong to a profile. Edit them outside a private space.";
 /// What Insert Snippet lists when the profile has none.
 pub const EMPTY: &str = "No snippets yet. Add them in Snippets, in the Library or the command bar.";
 /// Settings' switch for `;name` in the address and command bar, on every client.
@@ -67,6 +70,27 @@ pub fn matching<'a>(query: &str, snippets: &'a [Snippet]) -> Vec<&'a Snippet> {
     found.into_iter().map(|(_, s)| s).collect()
 }
 
+/// Saves a new snippet, or the profile's snippet `id` under a name that may be new; what to tell the
+/// user when it cannot. Another snippet's name is refused rather than its text replaced.
+pub fn save(store: &Store, profile: Id, id: Option<Id>, name: &str, body: &str) -> Result<Snippet, String> {
+    let name = name.trim();
+    if !valid_name(name) {
+        return Err(NAME_RULE.into());
+    }
+    if body.trim().is_empty() {
+        return Err("Write the text the snippet inserts.".into());
+    }
+    let all = store.snippets(profile).map_err(|e| e.to_string())?;
+    if all.iter().any(|s| s.name == name && Some(s.id) != id) {
+        return Err(format!("There is already a snippet named {name}."));
+    }
+    let saved = store.save_snippet(profile, name, body).map_err(|_| format!("A snippet holds up to {} KB.", MAX_SNIPPET / 1024))?;
+    if let Some(old) = id.filter(|old| *old != saved.id) {
+        store.delete_snippet(profile, old).ok();
+    }
+    Ok(saved)
+}
+
 /// The first line of `body`, cut for a list row.
 pub fn preview(body: &str) -> String {
     crate::text::bounded_title(crate::notes::first_line(body))
@@ -75,6 +99,39 @@ pub fn preview(body: &str) -> String {
 /// Whether `insert_text_script` typed the text: it answers "1" when a field had the focus.
 pub fn inserted(answer: &str) -> bool {
     answer == "1"
+}
+
+/// A snippet being added (`was` none) or edited.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Draft {
+    pub was: Option<(Id, String)>,
+    pub name: String,
+    pub body: String,
+}
+
+impl Draft {
+    /// Saves the draft for `profile` among `existing`; the message to show when it cannot.
+    pub fn save(&self, store: &Store, profile: Id, existing: &[Snippet]) -> Result<(), String> {
+        let name = self.name.trim();
+        if !valid_name(name) {
+            return Err(NAME_RULE.into());
+        }
+        if self.body.trim().is_empty() {
+            return Err("A snippet needs some text.".into());
+        }
+        if self.body.len() > MAX_SNIPPET {
+            return Err(format!("A snippet holds up to {} KB.", MAX_SNIPPET / 1024));
+        }
+        let renamed = self.was.as_ref().filter(|(_, old)| old != name);
+        if (self.was.is_none() || renamed.is_some()) && existing.iter().any(|s| s.name == name) {
+            return Err(format!("A snippet named {name} already exists."));
+        }
+        store.save_snippet(profile, name, &self.body).map_err(|_| "The snippet could not be saved.".to_owned())?;
+        if let Some((id, _)) = renamed {
+            store.delete_snippet(profile, *id).ok();
+        }
+        Ok(())
+    }
 }
 
 impl<D: WebsiteData> Core<D> {
@@ -110,6 +167,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn drafts_save_checked_and_a_rename_replaces_the_old_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let profile = store.create_profile("P", "u1", false).unwrap().id;
+        let draft = |was: Option<(Id, String)>, name: &str, body: &str| Draft { was, name: name.into(), body: body.into() };
+        assert_eq!(draft(None, ";sig", "x").save(&store, profile, &[]), Err(NAME_RULE.into()));
+        assert!(draft(None, "sig", "  ").save(&store, profile, &[]).is_err());
+        assert!(draft(None, "sig", &"a".repeat(MAX_SNIPPET + 1)).save(&store, profile, &[]).is_err());
+        assert_eq!(draft(None, "sig", "Best, Ada").save(&store, profile, &[]), Ok(()));
+        let saved = store.snippets(profile).unwrap();
+        assert!(draft(None, "sig", "again").save(&store, profile, &saved).is_err(), "a new snippet does not replace one");
+        let id = saved[0].id;
+        assert_eq!(draft(Some((id, "sig".into())), "sign", "Best, Ada L").save(&store, profile, &saved), Ok(()));
+        let after = store.snippets(profile).unwrap();
+        assert_eq!(after.iter().map(|s| (s.name.as_str(), s.body.as_str())).collect::<Vec<_>>(), [("sign", "Best, Ada L")]);
+        assert_eq!(draft(Some((after[0].id, "sign".into())), "sign", "Edited").save(&store, profile, &after), Ok(()));
+        assert_eq!(store.snippets(profile).unwrap()[0].body, "Edited");
+    }
+
+    #[test]
     fn the_cached_snippets_go_with_a_reset_of_the_profiles_data() {
         let dir = tempfile::tempdir().unwrap();
         let core = crate::TestCore::open(dir.path(), false);
@@ -134,6 +211,20 @@ mod tests {
         assert_eq!(core.expand_snippet(p, "hi ;sig").as_deref(), Some("hi Ada"));
         assert!(EXPAND.set(&core.disk, false));
         assert_eq!(core.expand_snippet(p, "hi ;sig"), None);
+    }
+
+    #[test]
+    fn saving_renames_in_place_and_never_replaces_another_snippet() {
+        let store = Store::open_in_memory().unwrap();
+        let p = store.create_profile("P", "u", false).unwrap().id;
+        let sig = save(&store, p, None, " sig ", "Ada").unwrap();
+        let addr = save(&store, p, None, "addr", "Reef Road").unwrap();
+        assert!(save(&store, p, None, "sig", "x").is_err());
+        assert!(save(&store, p, Some(addr.id), "sig", "x").is_err());
+        assert!(save(&store, p, None, "Bad Name", "x").is_err() && save(&store, p, None, "ok", " ").is_err());
+        save(&store, p, Some(sig.id), "sign", "Ada L").unwrap();
+        let names: Vec<_> = store.snippets(p).unwrap().into_iter().map(|s| (s.name, s.body)).collect();
+        assert_eq!(names, [("addr".into(), "Reef Road".into()), ("sign".into(), "Ada L".to_owned())]);
     }
 
     fn snippet(name: &str, body: &str) -> Snippet {

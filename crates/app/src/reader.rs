@@ -181,12 +181,7 @@ impl Browser {
         reader.paused = false;
         reader.speak_from(0, speed);
         if reader.reading.is_none() {
-            return self.show_toast_as(
-                browser_core::toast::Tone::Warning,
-                if cfg!(windows) { "This PC could not start speaking" } else { "This Mac could not start speaking" },
-                None,
-                cx,
-            );
+            return self.cannot_speak(cx);
         }
         let key = reader.key;
         reader.poll = Some(cx.spawn(async move |this, cx| {
@@ -198,6 +193,11 @@ impl Browser {
             }
         }));
         cx.notify();
+    }
+
+    fn cannot_speak(&mut self, cx: &mut Context<Self>) {
+        let message = if cfg!(windows) { "This PC could not start speaking" } else { "This Mac could not start speaking" };
+        self.show_toast_as(browser_core::toast::Tone::Warning, message, None, cx);
     }
 
     fn stop_reading(&mut self, cx: &mut Context<Self>) {
@@ -214,6 +214,11 @@ impl Browser {
         let speed = SPEEDS[self.reader_layout.speed];
         let Some(reader) = self.reader.as_mut().filter(|r| r.key == key) else { return false };
         let (Some(speech), Some(reading)) = (&reader.speech, &mut reader.reading) else { return false };
+        if speech.failed() {
+            (reader.speech, reader.reading, reader.paused) = (None, None, false);
+            self.cannot_speak(cx);
+            return false;
+        }
         if speech.is_speaking() {
             reading.heard = true;
             return true;

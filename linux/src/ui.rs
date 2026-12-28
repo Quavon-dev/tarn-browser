@@ -31,6 +31,7 @@ mod tools;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::LazyLock;
 use tarn_nsh_shared::motion::Smooth;
 
 use browser_core::layout::TabPlacement;
@@ -59,6 +60,7 @@ use browser_core::{Core, suggest};
 use store::SavedWindow;
 use tarn_nsh_shared::controls::{secure_button, secure_surface};
 use tarn_nsh_shared::glass::Liquid;
+use tarn_nsh_shared::question::{self, Answers, Reply};
 use tarn_nsh_shared::toolbar::tool_button;
 
 use crate::data::Data;
@@ -80,6 +82,9 @@ const LIST_WIDTH: f32 = SIDEBAR_WIDTH - 2. - 16.;
 use crate::webview;
 use browser_core::type_scale::sentence_case;
 
+/// The one voice of the app, which the Reader of any window uses.
+pub static VOICE: LazyLock<engine::speech::Speech> = LazyLock::new(Default::default);
+
 const PLACEMENT: &str = "linux.window_placement";
 thread_local! {
     static WAS_ACTIVE: Cell<bool> = const { Cell::new(true) };
@@ -93,7 +98,6 @@ const PALETTE_WIDTH: f32 = 640.;
 const PALETTE_ROW: f32 = 40.;
 /// Rows the empty command bar shows before its sections scroll.
 const SECTION_ROWS_SHOWN: f32 = 10.;
-const PROMPT_RADIUS: f32 = 12.;
 const FIND_RADIUS: f32 = 12.;
 const FIND_WIDTH: f32 = 380.;
 const PALETTE_DIM: u32 = 0x0000_0059;
@@ -255,7 +259,6 @@ pub struct Ui {
     ext_popup: Signal<Option<(store::Id, String, u64, engine::tarn_ext::PageKind)>>,
     /// The extension side panel docked beside the sidebar: profile, install and page.
     ext_side: Signal<Option<(store::Id, String, u64)>>,
-    remember: Signal<bool>,
     /// The suggestion row the arrow keys chose; 0 is what was typed.
     picked: Signal<usize>,
     /// The address history of the profile it was read for.
@@ -2861,19 +2864,7 @@ fn notice_bar(ui: Ui) -> AnyElement {
                     pill("Dismiss", dismiss).into_element(),
                 ],
             ),
-            Notice::External { url, origin } => {
-                let message =
-                    if origin.is_empty() { format!("Open “{url}” in another app?") } else { format!("{origin} wants to open “{url}” in another app") };
-                let open = secure_button(
-                    "Open",
-                    move || {
-                        drop(open_url(url.clone()));
-                        dismiss();
-                    },
-                    true,
-                );
-                (message, vec![open.into_element(), secure_button("Cancel", dismiss, false).into_element()])
-            }
+            Notice::External { .. } => return None,
         };
         if buttons.len() == 1 {
             return Some(bar().child(label(message).flex_1().truncate()).children(buttons));
@@ -2883,40 +2874,12 @@ fn notice_bar(ui: Ui) -> AnyElement {
     })
 }
 
-/// What is typed into a prompt card's fields; the tab's prompt bar and the link peek each have their own.
-#[derive(Clone, Copy)]
-pub(super) struct Answers {
-    text: Signal<String>,
-    user: Signal<String>,
-    password: Signal<String>,
-}
-
-impl Answers {
-    fn new() -> Self {
-        Answers { text: signal(String::new()), user: signal(String::new()), password: signal(String::new()) }
-    }
-
-    pub(super) fn take(self) -> (String, String, String) {
-        let answers = (self.text.get_untracked(), self.user.get_untracked(), self.password.get_untracked());
-        self.text.set(String::new());
-        self.user.set(String::new());
-        self.password.set(String::new());
-        answers
-    }
-}
-
-fn answer_prompt(ui: Ui, id: u64, accept: bool) {
-    let (t, u, p) = ui.answers.take();
-    act(ui, |b| b.answer(id, accept, false, &t, &u, &p));
-}
-
-fn always_allow(ui: Ui, id: u64) {
-    ui.answers.take();
-    act(ui, |b| b.answer(id, true, true, "", "", ""));
+fn answer_prompt(ui: Ui, id: u64, r: Reply) {
+    act(ui, |b| b.answer(id, r.accept, r.remember, &r.text, &r.user, &r.password));
 }
 
 fn silence_prompt(ui: Ui, id: u64) {
-    ui.answers.take();
+    drop(ui.answers.take(false));
     act(ui, |b| b.silence(id));
 }
 
@@ -2927,83 +2890,27 @@ fn prompt_enter(ui: Ui, prompt: Memo<Option<browser_core::prompts::Prompt>>, car
     dynamic(move || {
         let id = prompt.with(|p| p.as_ref().filter(|p| browser_core::prompts::return_answers(&p.kind)).map(|p| p.id))?;
         (!ui.editing.get() && !ui.finding.get() && ui.panel.get() == Panel::None && !ui.confirmations.showing())
-            .then(|| tarn_nsh_shared::confirm::return_in_card(inside, move || answer_prompt(ui, id, true)))
+            .then(|| tarn_nsh_shared::confirm::return_in_card(inside, move || answer_prompt(ui, id, ui.answers.take(true))))
     })
     .into_element()
 }
 
-/// A page's question: its origin, what it asks and its fields, with Block, the answers and, for a
-/// permission the site may keep, Always Allow.
-pub(super) fn prompt_card(
-    answers: Answers,
-    prompt: &browser_core::prompts::Prompt,
-    reply: impl Fn(bool) + Copy + 'static,
-    silence: impl Fn() + 'static,
-    always: Option<impl Fn() + 'static>,
-) -> View {
-    let ask = prompt.ask();
-    let glyph = icons::glyph(browser_core::glyphs::glyph(&prompt.kind));
-    let message = prompt.message.clone().filter(|m| !m.is_empty()).or_else(|| browser_core::prompts::meaning(&prompt.kind).map(str::to_owned));
-    if prompt.kind == "text" && answers.text.get_untracked().is_empty() {
-        answers.text.set(prompt.default.clone().unwrap_or_default());
-    }
-    let fields: Vec<AnyElement> = match prompt.kind.as_str() {
-        "text" => vec![text_field(answers.text, "Answer", 320.).into_element()],
-        "credentials" => {
-            vec![text_field(answers.user, "User name", 320.).into_element(), text_field(answers.password, "Password", 320.).masked(true).into_element()]
+/// Under the address: at the left of a page beside the sidebar's address, else in the middle.
+pub(super) fn beside_address(ui: Ui, shown: View) -> View {
+    let centred = move || !(ui.sidebar.get() && ui.snap.with(|s| s.chrome));
+    view().flex_row().flex_none().style_when(centred, |s| s.justify_center()).child(shown.w(px(question::WIDTH)))
+}
+
+fn external_question(ui: Ui, notice: Option<Notice>) -> Option<View> {
+    let Some(Notice::External { url, origin }) = notice else { return None };
+    let target = url.clone();
+    let reply = move |open: bool| {
+        act(ui, |b| b.notice = None);
+        if open {
+            drop(open_url(target.clone()));
         }
-        _ => Vec::new(),
     };
-    let (accept, decline) = match prompt.kind.as_str() {
-        "alert" => ("OK", None),
-        "credentials" => ("Sign In", Some("Cancel")),
-        "camera" | "microphone" | "location" => ("Allow Once", Some("Deny")),
-        "resend form" => ("Send Again", Some("Cancel")),
-        _ => ("OK", Some("Cancel")),
-    };
-    let resend = prompt.kind == "resend form";
-    let remember = always.is_some();
-    let buttons = view()
-        .flex_row()
-        .items_center()
-        .gap_2()
-        .children((!resend).then(|| tarn_nsh_shared::controls::secure_ghost("Block requests from this page", silence)))
-        .children(decline.map(|name| tarn_nsh_shared::controls::secure_ghost(name, move || reply(false))))
-        .child(
-            secure_button(accept, move || reply(true), !remember && !resend)
-                .child(browser_core::prompts::return_answers(&prompt.kind).then(tarn_nsh_shared::controls::return_hint).flatten()),
-        )
-        .children(always.map(|always| secure_button("Always Allow", always, true)));
-    let insecure = prompt.insecure.then(|| body("This connection is not secure: the password would be sent unencrypted.").text_color(Secure::warning()));
-    let tile = tarn_nsh_shared::controls::tinted_tile(glyph, 32., if glyph == icons::TRIANGLE_ALERT { Secure::warning() } else { Secure::accent() });
-    let words = view()
-        .flex_col()
-        .flex_1()
-        .min_w(px(0.))
-        .gap(px(2.))
-        .child(
-            view()
-                .flex_row()
-                .flex_wrap()
-                .items_baseline()
-                .gap_1()
-                .child(body(prompt.origin.clone()).font_weight(FontWeight::BOLD).text_color(Secure::text()))
-                .child(body(ask).text_color(Secure::muted())),
-        )
-        .children(insecure)
-        .children(message.map(|m| small(m).text_color(Secure::muted())))
-        .children(fields);
-    secure_surface(PROMPT_RADIUS)
-        .flex_row()
-        .items_center()
-        .gap_3()
-        .px_3()
-        .py(px(10.))
-        .shadow(Theme::elevation(6., 18.))
-        .role(AccessibilityRole::Alert)
-        .child(tile)
-        .child(words)
-        .child(buttons)
+    Some(question::card(question::external(origin.as_deref(), &url, reply)))
 }
 
 fn prompt_bar(ui: Ui) -> AnyElement {
@@ -3012,18 +2919,21 @@ fn prompt_bar(ui: Ui) -> AnyElement {
     #[cfg(test)]
     key_tests::CARD.set(Some(card_ref));
     let enter = prompt_enter(ui, shown, card_ref);
+    // The tab too: prompts are numbered per page.
+    let asked = computed(move || {
+        let tab = read(ui, |b| b.model.active);
+        ui.snap.with(|s| (tab, s.prompt.clone(), s.notice.clone().filter(|n| s.prompt.is_none() && matches!(n, Notice::External { .. }))))
+    });
+    effect(move || asked.with(|(_, prompt, _)| ui.answers.start(prompt.as_ref())));
     let card = dynamic(move || {
-        drop(ui.answers.take());
-        let prompt = shown.get()?;
-        let id = prompt.id;
-        if prompt.kind == crate::browser::extensions::PROMPT_KIND {
-            return Some(extensions::site_prompt(ui, &prompt));
-        }
-        let remember = prompt.is_permission() && read(ui, |b| b.remembers(&prompt)).unwrap_or(false);
-        let always = remember.then_some(move || always_allow(ui, id));
-        let card = prompt_card(ui.answers, &prompt, move |accept| answer_prompt(ui, id, accept), move || silence_prompt(ui, id), always);
-        let card = if prompt.is_permission() { tarn_nsh_shared::request::pointing_card(ui.pointer, card) } else { card };
-        Some(tarn_nsh_shared::motion::popping_up(view().element_ref(&card_ref).mb_2().child(card)))
+        let placed = |card: View| tarn_nsh_shared::motion::popping_up(beside_address(ui, card).element_ref(&card_ref).mb_2());
+        let (_, prompt, notice) = asked.get();
+        let Some(prompt) = prompt else { return external_question(ui, notice).map(placed) };
+        let (id, extension) = (prompt.id, prompt.kind == crate::browser::extensions::PROMPT_KIND);
+        let remembers = extension || prompt.is_permission() && read(ui, |b| b.remembers(&prompt)).unwrap_or(false);
+        let silence = (!extension).then_some(move || silence_prompt(ui, id));
+        let card = question::card(question::prompt(&prompt, ui.answers, remembers, move |r| answer_prompt(ui, id, r), silence));
+        Some(placed(if prompt.is_permission() { tarn_nsh_shared::request::pointing_card(ui.pointer, card) } else { card }))
     });
     view().child(enter).child(card).into_element()
 }
@@ -3314,7 +3224,9 @@ fn escape(ui: Ui) {
         ui.shortcut_edit.set(None);
         act(ui, |_| {});
     } else if let Some(id) = ui.snap.with_untracked(|s| s.prompt.as_ref().map(|p| p.id)) {
-        answer_prompt(ui, id, false);
+        answer_prompt(ui, id, Reply::default());
+    } else if ui.snap.with_untracked(|s| matches!(s.notice, Some(Notice::External { .. }))) {
+        act(ui, |b| b.notice = None);
     } else if ui.finding.get_untracked() {
         close_find(ui);
     } else if ui.ext_popup.get_untracked().is_some() {
@@ -3623,6 +3535,11 @@ fn route_downloads() {
             for ui in WINDOWS.with_borrow(Vec::clone) {
                 act(ui, |b| recorded |= b.on_download_of(private, owner, &data, !recorded));
             }
+            if data["only"].as_bool() == Some(true) {
+                for ui in WINDOWS.with_borrow(Vec::clone) {
+                    act(ui, |b| b.only_downloaded(&tab));
+                }
+            }
         }
     }));
 }
@@ -3714,8 +3631,8 @@ fn ui_for(window: u64, mut browser: Browser) -> Ui {
         address_ref: element_ref(),
         command_ref: element_ref(),
         find_ref: element_ref(),
-        answers: Answers::new(),
-        peek_answers: Answers::new(),
+        answers: Answers::default(),
+        peek_answers: Answers::default(),
         find_tabs: signal(false),
         css: signal(None),
         site_more: signal(false),
@@ -3739,7 +3656,7 @@ fn ui_for(window: u64, mut browser: Browser) -> Ui {
         speech_paused: signal(None),
         toast_timer: signal(0),
         toast_clock: signal(None),
-        pointer: tarn_nsh_shared::request::pointer(PROMPT_RADIUS),
+        pointer: tarn_nsh_shared::request::pointer(),
         confirmations: tarn_nsh_shared::confirm::confirmations(),
         toast_hovered: signal(false),
         reloaded: signal(0),
@@ -3750,7 +3667,6 @@ fn ui_for(window: u64, mut browser: Browser) -> Ui {
         settings_refocus: signal(false),
         ext_popup: signal(None),
         ext_side: signal(None),
-        remember: signal(false),
         picked: signal(0),
         history: signal(Default::default()),
         tab_menu: signal(None),
@@ -3892,7 +3808,7 @@ fn browser_window(ui: Ui) -> AnyElement {
     drop(set_interval(engine::lifecycle::PING_EVERY, move || ping(ui)));
     drop(set_interval(SAMPLE_TICK, move || {
         let reading = ui.snap.with_untracked(|s| s.reader.as_ref().map(|r| r.key));
-        if ui.speaking.get_untracked() && ui.speech_paused.get_untracked().is_none_or(|(key, _)| Some(key) != reading) && !crate::speech::speaking() {
+        if ui.speaking.get_untracked() && ui.speech_paused.get_untracked().is_none_or(|(key, _)| Some(key) != reading) && !VOICE.is_speaking() {
             ui.speaking.set(false);
             ui.speech_paused.set(None);
         }
@@ -4147,17 +4063,6 @@ mod tests {
                 assert!(body.contains("glass::secure(") && !body.contains("glass::behind("), "{name} takes the secure glass");
             }
         }
-    }
-
-    #[test]
-    fn the_peeks_answers_leave_the_tabs_prompt_alone() {
-        let runtime = nsh_core::element::Runtime::default();
-        let _entered = runtime.enter();
-        let (tab, peek) = (super::Answers::new(), super::Answers::new());
-        tab.user.set("me".to_owned());
-        peek.text.set("peeked".to_owned());
-        assert_eq!(peek.take().0, "peeked");
-        assert_eq!(tab.take().1, "me", "answering the peek keeps what the tab's prompt has typed");
     }
 
     #[test]

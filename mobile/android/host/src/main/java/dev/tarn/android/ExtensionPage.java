@@ -29,20 +29,17 @@ import androidx.webkit.WebMessageCompat;
 import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
 
-import com.longbridge.nsh.NshComponent;
-import com.longbridge.nsh.NshComponentContext;
-
 import java.io.ByteArrayInputStream;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
-final class ExtensionPage implements NshComponent {
+final class ExtensionPage implements PageHost {
     private static final String SCHEME = "tarn-extension";
     private static final String WORLD_PREFIX = "tarn-ext-";
 
-    private final NshComponentContext context;
+    private final PageHost.Holder context;
     private final FrameLayout container;
     private PageView web;
     private ScriptHandler script;
@@ -61,7 +58,7 @@ final class ExtensionPage implements NshComponent {
     private volatile int level = Native.LOCKDOWN;
     private volatile String serverRules;
 
-    ExtensionPage(NshComponentContext context) {
+    ExtensionPage(PageHost.Holder context) {
         this.context = context;
         container = new FrameLayout(context.getContext());
         container.setContentDescription("Extension");

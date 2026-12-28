@@ -13,9 +13,13 @@ const PNG: &str = "data:image/png;base64,";
 
 /// A snapshot's PNG data URI scaled down to fit `bound` in pixels, or `None` when it is not a PNG.
 pub fn fit(png: &str, (width, height): (u32, u32)) -> Option<String> {
-    let bytes = STANDARD.decode(png.strip_prefix(PNG)?).ok()?;
+    Some(crate::favicon::data_uri(&shrunk(STANDARD.decode(png.strip_prefix(PNG)?).ok()?, (width, height))?))
+}
+
+/// As `fit`, from and to a PNG's bytes.
+pub fn shrunk(png: Vec<u8>, (width, height): (u32, u32)) -> Option<Vec<u8>> {
     let reader = || {
-        let mut reader = ImageReader::with_format(Cursor::new(&bytes), ImageFormat::Png);
+        let mut reader = ImageReader::with_format(Cursor::new(&png), ImageFormat::Png);
         let mut limits = Limits::default();
         limits.max_alloc = Some((SNAPSHOT_MAX_PIXELS * 4.) as u64);
         reader.limits(limits);
@@ -23,12 +27,12 @@ pub fn fit(png: &str, (width, height): (u32, u32)) -> Option<String> {
     };
     let (w, h) = reader().into_dimensions().ok()?;
     if w <= width && h <= height {
-        return Some(png.to_owned());
+        return Some(png);
     }
     let small = reader().decode().ok()?.resize(width.max(1), height.max(1), FilterType::Triangle);
     let mut out = Vec::new();
     small.write_to(&mut Cursor::new(&mut out), ImageFormat::Png).ok()?;
-    Some(crate::favicon::data_uri(&out))
+    Some(out)
 }
 
 #[cfg(test)]

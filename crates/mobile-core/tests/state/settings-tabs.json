@@ -1,0 +1,234 @@
+{
+  "blocks": [
+    {
+      "note": "Sleeping tabs reload when you return; pinned tabs, tiles and tabs playing media stay awake.",
+      "rows": [
+        {
+          "key": "live_tabs",
+          "kind": "choice",
+          "label": "Tabs kept awake",
+          "note": "Fewer saves memory.",
+          "options": [
+            {
+              "call": {
+                "act": "tabs",
+                "do": "setting",
+                "ix": 0,
+                "key": "live_tabs"
+              },
+              "chosen": false,
+              "label": "3"
+            },
+            {
+              "call": {
+                "act": "tabs",
+                "do": "setting",
+                "ix": 1,
+                "key": "live_tabs"
+              },
+              "chosen": false,
+              "label": "6"
+            },
+            {
+              "call": {
+                "act": "tabs",
+                "do": "setting",
+                "ix": 2,
+                "key": "live_tabs"
+              },
+              "chosen": true,
+              "label": "10"
+            },
+            {
+              "call": {
+                "act": "tabs",
+                "do": "setting",
+                "ix": 3,
+                "key": "live_tabs"
+              },
+              "chosen": false,
+              "label": "16"
+            }
+          ]
+        },
+        {
+          "key": "sleep_after",
+          "kind": "choice",
+          "label": "Sleep background tabs after",
+          "note": "Sooner when memory is short or the device saves power.",
+          "options": [
+            {
+              "call": {
+                "act": "tabs",
+                "do": "setting",
+                "ix": 0,
+                "key": "sleep_after"
+              },
+              "chosen": false,
+              "label": "Never"
+            },
+            {
+              "call": {
+                "act": "tabs",
+                "do": "setting",
+                "ix": 1,
+                "key": "sleep_after"
+              },
+              "chosen": false,
+              "label": "10 minutes"
+            },
+            {
+              "call": {
+                "act": "tabs",
+                "do": "setting",
+                "ix": 2,
+                "key": "sleep_after"
+              },
+              "chosen": true,
+              "label": "30 minutes"
+            },
+            {
+              "call": {
+                "act": "tabs",
+                "do": "setting",
+                "ix": 3,
+                "key": "sleep_after"
+              },
+              "chosen": false,
+              "label": "2 hours"
+            }
+          ]
+        },
+        {
+          "key": "archive",
+          "kind": "choice",
+          "label": "Close unused tabs after",
+          "note": "Clean Up and this choice move them to the Archived Tabs bookmarks.",
+          "options": [
+            {
+              "call": {
+                "act": "archive",
+                "do": "setting",
+                "ix": 0
+              },
+              "chosen": true,
+              "label": "Never"
+            },
+            {
+              "call": {
+                "act": "archive",
+                "do": "setting",
+                "ix": 1
+              },
+              "chosen": false,
+              "label": "12 hours"
+            },
+            {
+              "call": {
+                "act": "archive",
+                "do": "setting",
+                "ix": 2
+              },
+              "chosen": false,
+              "label": "1 day"
+            },
+            {
+              "call": {
+                "act": "archive",
+                "do": "setting",
+                "ix": 3
+              },
+              "chosen": false,
+              "label": "7 days"
+            }
+          ]
+        }
+      ],
+      "title": "Memory"
+    },
+    {
+      "note": null,
+      "rows": [
+        {
+          "key": "new_tab_start_page",
+          "kind": "choice",
+          "label": "New tab opens",
+          "note": null,
+          "options": [
+            {
+              "call": {
+                "act": "switch",
+                "do": "setting",
+                "key": "new_tab_start_page",
+                "on": false
+              },
+              "chosen": false,
+              "label": "Address bar"
+            },
+            {
+              "call": {
+                "act": "switch",
+                "do": "setting",
+                "key": "new_tab_start_page",
+                "on": true
+              },
+              "chosen": true,
+              "label": "Empty tab"
+            }
+          ]
+        },
+        {
+          "key": "close_selects_previous",
+          "kind": "choice",
+          "label": "After closing a tab",
+          "note": null,
+          "options": [
+            {
+              "call": {
+                "act": "switch",
+                "do": "setting",
+                "key": "close_selects_previous",
+                "on": false
+              },
+              "chosen": true,
+              "label": "Next tab"
+            },
+            {
+              "call": {
+                "act": "switch",
+                "do": "setting",
+                "key": "close_selects_previous",
+                "on": true
+              },
+              "chosen": false,
+              "label": "Previous tab"
+            }
+          ]
+        }
+      ],
+      "title": "Opening and closing"
+    },
+    {
+      "note": null,
+      "rows": [
+        {
+          "call": {
+            "act": "switch",
+            "do": "setting",
+            "key": "auto_picture_in_picture",
+            "on": false
+          },
+          "key": "auto_picture_in_picture",
+          "kind": "switch",
+          "label": "Picture in Picture when switching tabs",
+          "note": "A playing video floats while you are in another tab. Only a video playing with sound; it goes back into its page when you return.",
+          "on": true
+        }
+      ],
+      "title": null
+    }
+  ],
+  "id": "tabs",
+  "message": null,
+  "title": "Tabs"
+}

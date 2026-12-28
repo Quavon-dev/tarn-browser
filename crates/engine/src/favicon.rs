@@ -147,6 +147,11 @@ pub fn data_uri(png: &[u8]) -> String {
     format!("data:image/png;base64,{}", STANDARD.encode(png))
 }
 
+/// The PNG `data_uri` made `uri` of.
+pub fn png_of(uri: &str) -> Option<Vec<u8>> {
+    STANDARD.decode(uri.strip_prefix("data:image/png;base64,")?).ok()
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Ticket(u64);
 

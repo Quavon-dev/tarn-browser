@@ -17,6 +17,14 @@ fn bounds_of(app: &Headless, selector: &str) -> Bounds<Points> {
     app.screen().layout_nodes().into_iter().find(|n| n.id == node).map(|n| n.bounds).unwrap()
 }
 
+/// Answers as the engine does once a page opened.
+fn commit(app: &Headless, url: &str) {
+    for page in app.screen().layout_nodes().into_iter().filter(|n| n.kind == nsh_core::ViewKind::Native && !n.hidden) {
+        let committed = nsh_core::EventPayload::Native { name: "committed".into(), data: serde_json::json!({ "url": url }) };
+        app.engine().control().dispatch_event(page.id, nsh_core::EventKind::NativeEvent, committed);
+    }
+}
+
 #[test]
 fn the_mac_toolbar_opens_a_command_palette() {
     let panics = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -31,11 +39,11 @@ fn the_mac_toolbar_opens_a_command_palette() {
     let mut config = EngineConfig::new(Root::of::<tarn_mobile::App>());
     config.clock = Clock::manual(std::time::SystemTime::now());
     let mut app = Headless::start(config).unwrap();
-    app.wait_for("label:Get started").unwrap();
+    app.wait_for("label:Get Started").unwrap();
     if app.screen().matches("label:Skip Intro").unwrap() {
         app.press("label:Skip Intro").unwrap();
     }
-    app.press("label:Get started").unwrap();
+    app.press("label:Get Started").unwrap();
     app.wait_for("label:Skip").unwrap();
     app.press("label:Skip").unwrap();
     app.set_viewport(Size::new(Points(1376.), Points(1032.))).unwrap();
@@ -130,6 +138,8 @@ fn the_mac_toolbar_opens_a_command_palette() {
     app.type_text("id:palette-field", "http://a.very.long.chain.of.subdomains.in.front.of.example.com/").unwrap();
     app.submit("id:palette-field").unwrap();
     app.wait_for_gone("id:palette-field", WAIT).unwrap();
+    assert!(!app.screen().shows("Not Secure —"), "a page that still loads carries no mark");
+    commit(&app, "http://a.very.long.chain.of.subdomains.in.front.of.example.com/");
     app.wait_for("Not Secure —").unwrap();
     app.wait_until("the host ends with its registrable domain", WAIT, |s| s.texts().iter().any(|t| t.starts_with('…') && t.ends_with("example.com"))).unwrap();
     app.set_viewport(Size::new(Points(700.), Points(1000.))).unwrap();
@@ -144,6 +154,7 @@ fn the_mac_toolbar_opens_a_command_palette() {
     app.press_key("down").unwrap();
     app.press("Search DuckDuckGo").unwrap();
     app.wait_for_gone("id:palette-field", WAIT).unwrap();
+    commit(&app, "https://duckduckgo.com/?q=reading");
     app.wait_for("label:duckduckgo.com").unwrap();
     assert!(!app.screen().shows("Reading List"), "a click on the input row searches, though a command was picked with the keys");
 
@@ -164,7 +175,7 @@ fn the_mac_toolbar_opens_a_command_palette() {
     app.press_key("mod+l").unwrap();
     app.wait_for("id:palette-field").unwrap();
     app.clear("id:palette-field").unwrap();
-    for section in ["Now", "Quick actions"] {
+    for section in ["Do", "Quick actions"] {
         app.wait_for(section).unwrap();
     }
     app.wait_for("label:Copy Link").unwrap();

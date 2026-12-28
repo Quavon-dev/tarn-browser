@@ -1,0 +1,105 @@
+[workspace]
+resolver = "3"
+members = [".", "display", "dll"]
+
+[package]
+name = "tarn-desktop"
+version = "0.0.1"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+description = "Tarn's desktop shell on Rune (macOS, Windows, Linux)"
+
+[lib]
+doctest = false
+
+# The protections mean the same in both shells, so both run the same tests.
+[[test]]
+name = "blocking"
+path = "../crates/app/tests/blocking.rs"
+
+[[test]]
+name = "egress"
+path = "../crates/app/tests/egress.rs"
+
+[[test]]
+name = "lockdown"
+path = "../crates/app/tests/lockdown.rs"
+
+[[test]]
+name = "redirects"
+path = "../crates/app/tests/redirects.rs"
+
+[[test]]
+name = "referrer"
+path = "../crates/app/tests/referrer.rs"
+
+[[test]]
+name = "same_document"
+path = "../crates/app/tests/same_document.rs"
+
+[[test]]
+name = "tarn_extension"
+path = "../crates/app/tests/tarn_extension.rs"
+
+[[test]]
+name = "tls_policy"
+path = "../crates/app/tests/tls_policy.rs"
+
+[features]
+default = ["translation"]
+# Translating pages on the Mac itself, weakly linked, since the framework came with macOS 15.
+translation = ["engine/translation"]
+# Commands answered by Apple's on-device model; needs a Swift toolchain with FoundationModels.
+foundation-models = ["engine/foundation-models"]
+# Development on Linux: pages in Chromium, as on Windows, in place of WebKitGTK.
+chromium-pages = ["engine/chromium"]
+
+[dependencies]
+rune = { path = "../vendor/rune/crates/rune", features = ["native-file-dialog", "svg-text"] }
+engine = { path = "../crates/engine" }
+shield = { path = "../crates/shield" }
+browser-core = { path = "../crates/browser-core" }
+devkit = { path = "../crates/devkit" }
+store = { path = "../crates/store" }
+import = { path = "../crates/import" }
+ai = { path = "../crates/ai" }
+platform = { path = "../crates/platform" }
+url = "=2.5.9"
+rustls = { version = "=0.23.46", default-features = false, features = ["ring"] }
+ureq = { version = "=3.5.2", default-features = false, features = ["rustls-no-provider", "platform-verifier"] }
+
+[target.'cfg(any(target_os = "macos", windows))'.dependencies]
+engine = { path = "../crates/engine", features = ["chromium"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+tarn-webkit = { path = "../linux/webkit" }
+tarn-page-display = { path = "display" }
+gtk4 = { version = "=0.11.5", features = ["v4_10"] }
+
+[dev-dependencies]
+rune = { path = "../vendor/rune/crates/rune", features = ["test-support"] }
+ed25519-dalek = "=3.0.0"
+ring = "=0.17.14"
+serde_json = "=1.0.157"
+tempfile = "=3.27.0"
+uuid = { version = "1", features = ["v4"] }
+
+# Rune builds on its own patched wgpu and naga; every app that builds Rune patches them too.
+[patch.crates-io]
+wgpu = { path = "../vendor/rune/vendor/wgpu" }
+wgpu-hal = { path = "../vendor/rune/vendor/wgpu-hal" }
+naga = { path = "../vendor/rune/vendor/naga" }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+panic = "abort"

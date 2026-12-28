@@ -10,6 +10,7 @@ mod category;
 pub mod dnr;
 pub mod domains;
 pub mod groups;
+pub mod keeper;
 pub mod lists;
 pub mod matcher;
 mod policy;

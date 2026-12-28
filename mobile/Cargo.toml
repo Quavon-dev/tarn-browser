@@ -14,10 +14,10 @@ ai = { path = "../crates/ai" }
 browser-core = { path = "../crates/browser-core" }
 devkit = { path = "../crates/devkit" }
 engine = { path = "../crates/engine" }
+mobile-core = { path = "../crates/mobile-core" }
 shield = { path = "../crates/shield" }
 store = { path = "../crates/store" }
 tarn-mobile-ios = { path = "ios" }
-tarn-mobile-android = { path = "android/rust" }
 tarn-nsh-shared = { path = "../nsh-shared" }
 jni = "=0.21.1"
 nsh-core = "=0.11.0"
@@ -40,3 +40,7 @@ undocumented_unsafe_blocks = "deny"
 lto = "thin"
 codegen-units = 1
 panic = "abort"
+
+# WebKit hands out proxies, whose methods the checks of a debug build do not find.
+[profile.dev.package.objc2]
+debug-assertions = false
