@@ -153,7 +153,7 @@ release before it, so a package manager reinstalls rather than updates it. Andro
 a folder of its own (`Chromium-OSR`) and deletes the old one at its first start, so sign-ins there are
 asked for again and what sites stored there is lost; WebKit tabs keep both. Going back from a nightly to
 a release that ships `crates/app` leaves `Chromium-OSR` behind: that app does not know the folder, so
-neither Delete Website Data nor deleting a profile reaches it.
+neither deleting a profile nor deleting everything reaches it, and users delete the folder by hand.
 
 The release notes open with an install line naming
 the macOS, Windows and Linux files and, while a sideload certificate is pinned, the Android APK;

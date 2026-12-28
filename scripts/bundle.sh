@@ -4,7 +4,7 @@
 # Bundles crates/app or, where scripts/shipped-apps.sh says next, desktop/ in the same layout.
 # TARN_PROFILE=debug bundles a debug build (tests: it reads TARN_TEST_FILTER_KEY).
 # The bundle embeds the CEF framework and helpers and runs without the App Sandbox.
-# TARN_EXTRA_FEATURES adds cargo features, e.g. app/translation (needs the macOS 26 SDK).
+# TARN_EXTRA_FEATURES adds cargo features, e.g. app/translation for crates/app (needs the macOS 26 SDK).
 # TARN_SIGN_IDENTITY=none leaves every binary unsigned, for release.yml's signing job
 # (scripts/codesign-app.sh). TARN_BUILD_VERSION gives a nightly its version (1.2.3.4).
 # TARN_LOCAL_CHROMIUM=1 lets a bundle without a reachable update feed open Chromium until 28 days

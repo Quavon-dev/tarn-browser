@@ -166,7 +166,9 @@ Tarn tells you that Chromium connects to Google. When a profile uses Chromium:
 
 - Chromium's data (cookies, cache, storage) lives in `~/Library/Application Support/Tarn/Chromium`,
   for one profile only; deleting that profile's website data or the profile deletes it, and private
-  and other profiles never use Chromium.
+  and other profiles never use Chromium. The new desktop app, which nightly builds carry, keeps it in
+  `Chromium-OSR` beside that folder, apart for each profile. Going back to a release leaves
+  `Chromium-OSR` there until you delete it yourself.
 - Chromium itself writes `~/Library/Application Support/Google/RLZ/RlzStore.plist` (shared with
   Google Chrome, so Tarn leaves it alone) and a `Tarn Safe Storage` item in your login keychain,
   which encrypts its cookies.

@@ -12,6 +12,7 @@ cp /work/linux/packaging/arch/PKGBUILD "$dir/"
 cp /work/linux/dist/src/tarn-*.tar.gz "$dir/"
 chown -R builder "$dir"
 mkdir -p /target && chown -R builder /target
+export TARN_APPS="${TARN_APPS:-$(/work/scripts/shipped-apps.sh)}"
 su builder -c "cd $dir && CARGO_TARGET_DIR=/target makepkg --noconfirm"
 mkdir -p /work/linux/dist
 cp "$dir"/*.pkg.tar.zst /work/linux/dist/

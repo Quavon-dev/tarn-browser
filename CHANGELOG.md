@@ -861,8 +861,9 @@ All notable changes to Tarn are documented in this file. The format is based on
   update with your spaces, tabs, bookmarks and settings. Releases stay as they are.
 - On the Mac, the new desktop app deletes what sites stored in Chromium tabs of the app before it,
   such as drafts and offline data, and sites opened in Chromium tabs ask you to sign in again. WebKit
-  tabs keep both. If you go back from a nightly to a release, delete the website data of Chromium tabs
-  first: the released app cannot reach what they stored.
+  tabs keep both. If you go back from a nightly to a release, what they stored stays in
+  `~/Library/Application Support/Tarn/Chromium-OSR`, where the released app cannot delete it: quit
+  Tarn and delete that folder yourself.
 - Linux, iOS and Android: Tarn is built on Native Shell 0.11.0, up from 0.5.0.
 
 ### Security

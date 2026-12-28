@@ -231,7 +231,7 @@ Linux, iOS and Android.
 | **Android** | [Google Play testing](https://play.google.com/apps/testing/de.quavon.tarn) (in testing) | Android 9+ | System WebView |
 
 The [Nightly](https://github.com/Quavon-dev/tarn-browser/releases/tag/nightly) is built from `main`
-each night it changes; on macOS and Windows, Settings › Advanced › Nightly builds keeps updating to
+each night it changes; on macOS and Windows, the switch Nightly builds in Settings keeps updating to
 the next one. More options: [tarnbrowser.com/download](https://tarnbrowser.com/download).
 
 **Windows, in PowerShell** (installs for your user, no administrator rights):
