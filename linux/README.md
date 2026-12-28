@@ -40,7 +40,7 @@ matching line it fails.
 | `src/browser/{pages,site,spaces,tools,library}.rs` | Reader, page text, Find in Tabs, Shield counters, downloads; site CSS, dark mode, zaps; schedules, burner tab, routing, snapshots, space commands; copy link, QR code, Reading List; Library search |
 | `src/shortcuts.rs`, `src/memory.rs` | Rebindable shortcuts (`keymap.tarn::<Action>` settings, NSH keystroke text); per-tab memory and CPU from `/proc` |
 | `src/ui/{tools,library,settings}.rs` | Toasts, reader, command rows, QR code; Library search, space, memory and Reading List panels; Settings |
-| `packaging/` | `.deb`, `.rpm`, AUR `PKGBUILD`, desktop entry |
+| `packaging/` | `.deb`, `.rpm`, AUR `PKGBUILD`, Flatpak, portable folder, desktop entry; `build.sh` builds this app or `../desktop` (`../scripts/shipped-apps.sh`) |
 | `scripts/` | Container build, Xvfb environment, test server, scenarios, display tests |
 | `evidence/` | Exit-check results (P2) |
 

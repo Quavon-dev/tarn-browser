@@ -857,6 +857,8 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Changed
 
+- Nightly builds on macOS, Windows, Linux, iPhone and iPad now carry the new Tarn apps, which arrive as a normal
+  update with your spaces, tabs, bookmarks and settings. Releases stay as they are.
 - On the Mac, the new desktop app deletes what sites stored in Chromium tabs of the app before it,
   such as drafts and offline data, and sites opened in Chromium tabs ask you to sign in again. WebKit
   tabs keep both.

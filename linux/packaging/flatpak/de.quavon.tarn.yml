@@ -23,8 +23,9 @@ modules:
         CARGO_HOME: /run/build/tarn/cargo
         CARGO_NET_OFFLINE: 'true'
     build-commands:
-      - cargo --offline build --release --locked --manifest-path linux/Cargo.toml
+      - sh linux/packaging/build.sh --no-bridge
       - install -Dm755 linux/target/release/tarn /app/bin/tarn
+      - install -Dm644 linux/target/release/third-party-licenses-linux.txt /app/share/licenses/tarn/third-party-licenses-linux.txt
       - install -Dm644 linux/packaging/de.quavon.tarn.desktop /app/share/applications/de.quavon.tarn.desktop
       - install -Dm644 crates/ui/brand/mark.svg /app/share/icons/hicolor/scalable/apps/de.quavon.tarn.svg
       - install -Dm644 crates/ui/brand/mark-original.svg /app/share/icons/hicolor/scalable/apps/de.quavon.tarn-original.svg

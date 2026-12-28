@@ -632,7 +632,7 @@ whose input Rune forwards (threat model S44). The page therefore looks the same 
   bus, so both can run without one, or when `linux/` starts before this app has its name there; a portable
   `linux/` started from the same folder does not notice this app either. Two at once can overwrite each other's
   tabs and settings. The bus names no data, so a Flatpak Tarn, with data of its own, stops a packaged one too.
-- Not built yet: a tab's back and forward list after a restart, and packages of this app.
+- Not built yet: a tab's back and forward list after a restart.
 - Checked in Docker with software drawing only. Open: a real Linux desktop, a real Wayland session,
   WebKitGTK's own sandbox (off in the container), speed on a graphics chip and a screen reader itself (Orca
   has not been run; only the tree on the accessibility bus was read, and a link pressed through it).

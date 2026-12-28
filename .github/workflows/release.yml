@@ -125,6 +125,7 @@ jobs:
           name: dsym
           path: |
             target/release/tarn.dSYM
+            target/release/tarn-desktop.dSYM
             target/release/tarn-chromium-helper.dSYM
             target/release/tarn-cli-bridge.dSYM
           if-no-files-found: warn
@@ -218,6 +219,11 @@ jobs:
         env:
           TARN_RELEASE_BUILD: "1"
       - run: |
+          apps="$(scripts/shipped-apps.sh)"
+          [[ "$apps" != next ]] || (cd desktop/dll && cargo build --release --locked)
+        env:
+          TARN_RELEASE_BUILD: "1"
+      - run: |
           curl -fsSL -o "$RUNNER_TEMP/innosetup.exe" "$INNO_SETUP_URL"
           echo "$INNO_SETUP_SHA256  $RUNNER_TEMP/innosetup.exe" | sha256sum -c -
           MSYS2_ARG_CONV_EXCL='*' "$RUNNER_TEMP/innosetup.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER /PORTABLE=1 "/DIR=$(cygpath -w "$RUNNER_TEMP/inno")"
@@ -252,7 +258,9 @@ jobs:
           persist-credentials: false
       - if: ${{ !inputs.nightly }}
         run: scripts/check-version.sh "$TAG"
-      - run: for package in deb-debian deb-ubuntu rpm arch portable; do TARN_PKG_PLATFORM=linux/amd64 linux/packaging/build-all.sh "$package"; done
+      - env:
+          TARN_BUILD_VERSION: ${{ inputs.nightly && inputs.version || '' }}
+        run: for package in deb-debian deb-ubuntu rpm arch portable; do TARN_PKG_PLATFORM=linux/amd64 linux/packaging/build-all.sh "$package"; done
       - run: |
           mkdir dist
           find linux/dist -maxdepth 1 -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.pkg.tar.zst' -o -name '*.tar.gz' \) -exec cp {} dist/ \;
@@ -299,7 +307,15 @@ jobs:
           DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
           NIGHTLY_VERSION: ${{ inputs.nightly && inputs.version || '' }}
         run: |
-          (cd mobile/app && nsh package --target ios -o "$RUNNER_TEMP/ios")
+          apps="$(TARN_BUILD_VERSION="$NIGHTLY_VERSION" scripts/shipped-apps.sh)"
+          if [[ "$apps" == next ]]; then
+            xcodebuild build -project mobile/ios/Tarn.xcodeproj -scheme Tarn -configuration Release -destination generic/platform=iOS \
+              -derivedDataPath "$RUNNER_TEMP/xcode" CODE_SIGNING_ALLOWED=NO
+            mkdir "$RUNNER_TEMP/ios"
+            cp -R "$RUNNER_TEMP/xcode/Build/Products/Release-iphoneos/Tarn.app" "$RUNNER_TEMP/ios/"
+          else
+            (cd mobile/app && nsh package --target ios -o "$RUNNER_TEMP/ios")
+          fi
           app="$RUNNER_TEMP/ios/Tarn.app"
           # Every store upload needs a build number above all earlier ones (scripts/mobile-store.py build_numbers);
           # a tag the stores never take keeps the hand-typed numbers.
@@ -623,6 +639,7 @@ jobs:
           ref: ${{ inputs.commit }}
           persist-credentials: false
       - env:
+          TARN_BUILD_VERSION: ${{ inputs.nightly && inputs.version || '' }}
           CLIENTS: ${{ github.event_name == 'push' && inputs.commit == '' || inputs.nightly || inputs.full }}
           WINDOWS: ${{ inputs.commit != '' || github.event_name == 'push' }}
         run: |
@@ -640,22 +657,27 @@ jobs:
           }
           mkdir "$RUNNER_TEMP/sbom"
           sbom tarn.cdx --all-features
-          with_bridge crates/app/tarn.cdx.json crates/cli-bridge/tarn.cdx.json \
+          mac=crates/app dll=crates/app-dll ios=mobile/app linux=linux
+          apps="$(scripts/shipped-apps.sh)"
+          if [[ "$apps" == next ]]; then
+            mac=desktop dll=desktop/dll ios=mobile/ios linux=desktop
+            (cd desktop && sbom tarn.cdx)
+          fi
+          with_bridge "$mac/tarn.cdx.json" crates/cli-bridge/tarn.cdx.json \
             | jq --arg v "$sparkle" --arg h "$hash" '.components += [{type: "framework", name: "Sparkle", version: $v,
               purl: "pkg:github/sparkle-project/Sparkle@\($v)", hashes: [{alg: "SHA-256", content: $h}]}]' \
             | with_cef > "$RUNNER_TEMP/sbom/Tarn-${TAG}.cdx.json"
           [[ "$WINDOWS" == true ]] || exit 0
           mkdir "$RUNNER_TEMP/sbom-clients"
           sbom tarn-windows.cdx --target x86_64-pc-windows-msvc
-          dll_crate="$(sed -n 's/^dll_crate=//p' packaging/windows/app.conf)"
-          (cd "$dll_crate" && sbom tarn-windows.cdx --target x86_64-pc-windows-msvc)
-          with_bridge "$dll_crate/tarn-windows.cdx.json" crates/cli-bridge/tarn-windows.cdx.json | with_cef > "$RUNNER_TEMP/sbom-clients/Tarn-${TAG}-windows-x64.cdx.json"
+          (cd "$dll" && sbom tarn-windows.cdx --target x86_64-pc-windows-msvc)
+          with_bridge "$dll/tarn-windows.cdx.json" crates/cli-bridge/tarn-windows.cdx.json | with_cef > "$RUNNER_TEMP/sbom-clients/Tarn-${TAG}-windows-x64.cdx.json"
           [[ "$CLIENTS" == true ]] || exit 0
           sbom tarn-bridge-linux.cdx --target x86_64-unknown-linux-gnu
-          (cd linux && sbom tarn-linux.cdx --target x86_64-unknown-linux-gnu)
+          (cd "$linux" && sbom tarn-linux.cdx --target x86_64-unknown-linux-gnu)
           (cd mobile && sbom tarn-ios.cdx --target aarch64-apple-ios && sbom tarn-android.cdx --target aarch64-linux-android)
-          with_bridge linux/tarn-linux.cdx.json crates/cli-bridge/tarn-bridge-linux.cdx.json > "$RUNNER_TEMP/sbom-clients/Tarn-${TAG}-linux.cdx.json"
-          cp mobile/app/tarn-ios.cdx.json "$RUNNER_TEMP/sbom-clients/Tarn-${TAG}-ios.cdx.json"
+          with_bridge "$linux/tarn-linux.cdx.json" crates/cli-bridge/tarn-bridge-linux.cdx.json > "$RUNNER_TEMP/sbom-clients/Tarn-${TAG}-linux.cdx.json"
+          cp "$ios/tarn-ios.cdx.json" "$RUNNER_TEMP/sbom-clients/Tarn-${TAG}-ios.cdx.json"
           cp mobile/android/rust/tarn-android.cdx.json "$RUNNER_TEMP/sbom-clients/Tarn-${TAG}-android.cdx.json"
       - id: upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

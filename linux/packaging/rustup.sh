@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-FileCopyrightText: The Tarn contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Installs Rust 1.99.1 with the rustup-init release pinned here, checked against its SHA-256.
+# Installs Rust 1.99.1 and rustfmt, which Rune's shader script calls, with the rustup-init release pinned here, checked against its SHA-256.
 set -e
 [ -x "$HOME/.cargo/bin/cargo" ] && exit 0
 case $(uname -m) in
@@ -14,5 +14,5 @@ init="$dir/rustup-init"
 curl --proto '=https' --tlsv1.2 -sSfL -o "$init" "https://static.rust-lang.org/rustup/archive/1.29.3/$target/rustup-init"
 echo "$sha  $init" | sha256sum -c - >/dev/null
 chmod +x "$init"
-"$init" -y --profile minimal --default-toolchain 1.99.1 >/dev/null
+"$init" -y --profile minimal --component rustfmt --default-toolchain 1.99.1 >/dev/null
 rm -r "$dir"

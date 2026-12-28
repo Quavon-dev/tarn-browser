@@ -12,8 +12,7 @@ apt-get install -y -qq --no-install-recommends ca-certificates curl build-essent
 sh /work/linux/packaging/rustup.sh
 export PATH="$HOME/.cargo/bin:$PATH"
 cd /work/linux
-cargo build --release --locked
-cargo build --release --locked --manifest-path ../crates/cli-bridge/Cargo.toml --target-dir "${CARGO_TARGET_DIR:-target}"
+sh packaging/build.sh
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 name=tarn-$version-linux-$(uname -m)
 release=${CARGO_TARGET_DIR:-target}/release
@@ -22,7 +21,7 @@ install -Dm755 "$release/tarn" "$dir/tarn"
 install -Dm755 "$release/tarn-cli-bridge" "$dir/tarn-cli-bridge"
 install -Dm644 /dev/null "$dir/tarn-portable"
 install -Dm644 ../LICENSE "$dir/LICENSE"
-install -Dm644 ../packaging/third-party-licenses-linux.txt "$dir/third-party-licenses-linux.txt"
+install -Dm644 "$release/third-party-licenses-linux.txt" "$dir/third-party-licenses-linux.txt"
 out=${OUT:-/work/linux/dist}
 mkdir -p "$out"
 tar -C "$(dirname "$dir")" --owner=0 --group=0 --numeric-owner -czf "$out/$name.tar.gz" "$name"

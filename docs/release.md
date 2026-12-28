@@ -16,7 +16,7 @@ feeds ("Signing in CI") and publishes a GitHub release with:
   signed Sparkle feed.
 - `Tarn-<tag>-unsigned.zip`: the same app as `scripts/bundle.sh` built it, before signing.
 - `Tarn-<tag>-windows-x64-unsigned.zip`: `tarn.exe` (CEF's sandbox launcher), `tarn.dll` (Tarn,
-  the crate `packaging/windows/app.conf` names: `desktop/dll`, or `crates/app-dll` for the GPUI app) and `tarn-cli-bridge.exe` with the CEF runtime and the licence texts (`scripts/package-windows.sh`,
+  `crates/app-dll`, or `desktop/dll` in nightlies) and `tarn-cli-bridge.exe` with the CEF runtime and the licence texts (`scripts/package-windows.sh`,
   with the licence list of that app); `tarn.exe` and `tarn.dll` must carry the same
   certificate, or the launcher refuses the DLL; and
   `Tarn-<tag>-windows-x64-setup-unsigned.exe`, the Inno Setup installer of the same folder
@@ -30,7 +30,7 @@ feeds ("Signing in CI") and publishes a GitHub release with:
 - `tarn_<version>_<distribution>_amd64.deb` (Debian, Ubuntu), the Fedora `.rpm` and the Arch
   `.pkg.tar.zst`, and the portable `tarn-<version>-linux-x86_64.tar.gz`, each built in a clean container
   by `linux/packaging/build-all.sh`.
-- `Tarn-<tag>-ios-unsigned.zip` (`nsh package --target ios`, built with Xcode 26.3 and the iOS 26 SDK; the bundle
+- `Tarn-<tag>-ios-unsigned.zip` (`nsh package --target ios`, or `mobile/ios/Tarn.xcodeproj` in nightlies, built with Xcode 26.3 and the iOS 26 SDK; the bundle
   carries `PrivacyInfo.xcprivacy` from `mobile/ios` and the toolchain's `DT*` Info.plist keys),
   `Tarn-<tag>-android-unsigned.aab` (`bundleRelease`, for Google Play): unsigned build outputs.
   Protected store jobs sign and upload the iOS bundle and Android AAB after verification ("Store
@@ -40,10 +40,10 @@ feeds ("Signing in CI") and publishes a GitHub release with:
 - CycloneDX SBOMs, one per client, each listing the crates built into it for that client's target
   (`cargo cyclonedx`): `Tarn-<tag>.cdx.json` (macOS app and `tarn-cli-bridge`, plus the embedded
   Sparkle framework and CEF), `Tarn-<tag>-windows-x64.cdx.json` (the DLL crate and
-  `tarn-cli-bridge`, plus CEF), `Tarn-<tag>-linux.cdx.json` (the `linux/` workspace and
+  `tarn-cli-bridge`, plus CEF), `Tarn-<tag>-linux.cdx.json` (the `linux/` workspace, `desktop/` in nightlies, and
   `tarn-cli-bridge`; WebKitGTK and the other system libraries come from the distribution or
   runtime), `Tarn-<tag>-ios.cdx.json` (`mobile/app`; NSH's own platform crates, which
-  `nsh package` adds in its generated workspace, are not listed), `Tarn-<tag>-android.cdx.json`
+  `nsh package` adds in its generated workspace, are not listed; `mobile/ios` in nightlies), `Tarn-<tag>-android.cdx.json`
   (`mobile/android/rust`), and
   `Tarn-<tag>-android-java.cdx.json`, the APK's and AAB's Java dependencies from Gradle's
   `releaseRuntimeClasspath`, written by the CycloneDX
@@ -95,7 +95,7 @@ install's container.
 Release and nightly binaries ship stripped, so a crash report lists Tarn's frames only as
 `tarn + <offset>`. The macOS `build` job keeps `tarn.dSYM`, `tarn-chromium-helper.dSYM` and `tarn-cli-bridge.dSYM` as the
 run's `dsym` artifact: not attached to the release, but downloadable from the run until its
-artifacts expire. Frames of `tarn` resolve against `tarn.dSYM`, frames of the `tarn Helper`
+artifacts expire. Frames of `tarn` resolve against `tarn.dSYM` (`tarn-desktop.dSYM` for a nightly), frames of the `tarn Helper`
 processes (GPU, Renderer and the others) against `tarn-chromium-helper.dSYM`, frames of
 `tarn-cli-bridge` against its own. Take the artifact from
 the run that built the version in the report, check that `dwarfdump --uuid` on the dSYM shows the
@@ -140,7 +140,18 @@ Each build replaces the pre-release `nightly` and its tag with the files of a re
 tag `nightly`. Its macOS and Windows apps carry the version `<latest release>.<run number>`
 (`TARN_BUILD_VERSION`, `0.0.0.<run>` before the first release); the Linux packages keep the
 manifests' version. Users get nightlies through
-the Nightly channel ("Update channels" below). The release notes open with an install line naming
+the Nightly channel ("Update channels" below).
+
+`packaging/apps.conf` decides for every client which apps a nightly and a release ship
+(`scripts/shipped-apps.sh`). Nightlies ship the next ones: `desktop/` on macOS, Windows and Linux and
+`mobile/ios/Tarn.xcodeproj` on iPhone and iPad, under the same names, app IDs, data folders and
+feeds, so they install as updates; releases ship them once its `release` line says `next`. The AUR
+package and the Flatpak follow the `release` line. A nightly Linux package has the version of the
+release before it, so a package manager reinstalls rather than updates it. Android has one app. On macOS the next app keeps the site data of Chromium tabs in
+a folder of its own (`Chromium-OSR`) and deletes the old one at its first start, so sign-ins there are
+asked for again and what sites stored there is lost; WebKit tabs keep both.
+
+The release notes open with an install line naming
 the macOS, Windows and Linux files and, while a sideload certificate is pinned, the Android APK;
 the repository variables `TESTFLIGHT_NIGHTLY_URL` (a `testflight.apple.com/join/…` link) and
 `PLAY_TESTING_URL` (Tarn's `play.google.com/apps/testing/de.quavon.tarn` or store page link) add
@@ -823,7 +834,7 @@ build. Renovate leaves `cef` and `cef-dll-sys` to this pipeline.
 ## Licences in the bundle
 
 `bundle.sh` copies Chromium's credits (`CREDITS.html` of the CEF archive), CEF's `LICENSE.txt`,
-Sparkle's licence and `packaging/third-party-licenses.txt` into `Contents/Resources`; Settings ›
+Sparkle's licence and `packaging/third-party-licenses.txt` (`third-party-licenses-desktop.txt` for `desktop/`) into `Contents/Resources`; Settings ›
 Advanced › About shows them in Finder. `scripts/third-party-licenses.sh` writes that file from
 `cargo metadata` (every crate compiled into the app, the Chromium helper and the CLI bridge on
 `aarch64-apple-darwin`, with its licence expression and the licence files it ships); the `check`
