@@ -2314,7 +2314,8 @@ fn private_mark(ui: Ui) -> AnyElement {
 }
 
 pub(super) fn suggestion_row(name: String, press: impl Fn() + 'static) -> nsh_base::ButtonElement {
-    controls::pressable(name, press).flex_row().items_center().gap_3().mx(px(6.)).h(px(PALETTE_ROW)).px(px(6.)).rounded(px(Theme::radius_row()))
+    // Keep focus on the address field while pressing a row so the Linux backend does not run blur_in before on_press.
+    controls::pressable(name, press).focusable(false).flex_row().items_center().gap_3().mx(px(6.)).h(px(PALETTE_ROW)).px(px(6.)).rounded(px(Theme::radius_row()))
 }
 
 pub(super) fn row_glyph(ui: Ui, glyph: &str, row: impl Fn() -> usize + 'static) -> View {
