@@ -170,12 +170,14 @@ private struct Notice: View {
         let step: CGFloat = touched ? high + 8 : 9
         return ForEach((0 ..< min(2, behind.count)).reversed(), id: \.self) { at in
             let deep = CGFloat(at + 1)
+            let scale: CGFloat = touched ? 1 : 1 - 0.05 * deep
+            let opacity: Double = touched ? 1 : 1 - 0.18 * Double(at + 1)
             Text(behind[at]).font(.subheadline).foregroundStyle(look.secure.text).lineLimit(2)
                 .padding(.horizontal, 20)
                 .frame(maxWidth: .infinity, minHeight: high, maxHeight: high, alignment: .leading)
                 .surface(look, look.secure.question, in: .rect(cornerRadius: fit(32)), solid: true)
-                .scaleEffect(touched ? 1 : 1 - 0.05 * deep)
-                .opacity(touched ? 1 : 1 - 0.18 * deep)
+                .scaleEffect(scale)
+                .opacity(opacity)
                 .offset(y: -deep * step)
         }
         .accessibilityHidden(true)
