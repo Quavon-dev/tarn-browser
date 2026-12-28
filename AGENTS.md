@@ -898,3 +898,10 @@ Supply chain and origin
     encoded payloads, or invisible and bidirectional Unicode control characters; a test that
     needs such a character writes it as an escape. Images are allowed as app assets and as
     evidence in the directories that already hold them.
+
+    Exception, decided by the maintainers:
+
+    - **Rune's own files.** `vendor/rune` may hold compiled shaders, fonts and small test media,
+      under all of these conditions: each file is identical to the one in Rune's public repository
+      at the commit `vendor/rune/REVISION` names; the sources of the shaders and the scripts that
+      compile them lie beside them; every font keeps its licence. No other compiled code.
