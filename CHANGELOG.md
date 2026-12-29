@@ -858,8 +858,9 @@ All notable changes to Tarn are documented in this file. The format is based on
 ### Changed
 
 - Nightly builds on macOS, Windows, Linux, iPhone and iPad now carry the new Tarn apps, with your
-  spaces, tabs, bookmarks and settings. They arrive as a normal update, except on Linux and for a
-  portable Tarn on Windows, where you install the nightly yourself. Releases stay as they are.
+  spaces, tabs, bookmarks and settings. They arrive as a normal update on the Nightly channel, on
+  iPhone and iPad through TestFlight. On Linux and for a portable Tarn on Windows you install the
+  nightly yourself. Releases stay as they are.
 - On the Mac, the new desktop app deletes what sites stored in Chromium tabs of the app before it,
   such as drafts and offline data, and sites opened in Chromium tabs ask you to sign in again. WebKit
   tabs keep both. If you go back from a nightly to a release, what they stored stays in
