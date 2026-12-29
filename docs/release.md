@@ -650,7 +650,8 @@ Applied by hand in the repository and organisation settings; no workflow changes
       CodeRabbit's included), require the status checks `check`, `macos`, `windows`, `nsh-shared`,
       `ios`, `android`, `linux`, `flatpak`, `deny`, `coverage` and `dco` from GitHub Actions (all
       jobs of `ci.yml`, which runs on every pull request and merge queue entry; a job the change
-      does not touch is skipped and counts as passed) without requiring the branch to be up to
+      does not touch is skipped and counts as passed, and so is every build of a queue entry whose
+      pull request holds all of `main` and whose latest run, into `main`, passed) without requiring the branch to be up to
       date, require a merge queue that merges with merge commits (`dco` exempts a clean merge
       commit, not a squash), one pull request at a time (build concurrency 1 and group size 1,
       so each push to `main` is one pull request, as `chromium-update.yml`'s `tag` job and the
