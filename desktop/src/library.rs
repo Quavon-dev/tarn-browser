@@ -397,9 +397,9 @@ impl State {
         self.core.store(self.model.private()).move_bookmark(id, parent).ok();
     }
 
-    pub fn step_mark(&mut self, id: Id, up: bool) {
+    pub fn step_mark(&mut self, id: Id, up: bool, step: crate::menus::more::Step) {
         let marks = self.bookmarks();
-        if let Some((target, place)) = bookmarks::step_among_alike(&marks, id, up) {
+        if let Some((target, place)) = step(&marks, id, up) {
             self.place_mark(&marks, id, target, place);
         }
     }

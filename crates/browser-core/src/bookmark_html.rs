@@ -341,12 +341,10 @@ pub fn html(bookmarks: &[store::Bookmark]) -> String {
 pub fn write(path: &Path, html: &str) -> io::Result<()> {
     let path = path.canonicalize().unwrap_or_else(|_| path.to_owned());
     let Some(dir) = path.parent() else { return Err(io::ErrorKind::InvalidInput.into()) };
-    let beside = (0..100).find_map(|n| {
-        let tmp = dir.join(format!(".tarn-export-{n}.tmp"));
-        match std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp) {
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => None,
-            file => Some(file.map(|file| (file, tmp))),
-        }
+    let mut names = (0..100).map(|n| dir.join(format!(".tarn-export-{n}.tmp"))).filter(|tmp| *tmp != path);
+    let beside = names.find_map(|tmp| match std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp) {
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => None,
+        file => Some(file.map(|file| (file, tmp))),
     });
     let beside = beside.unwrap_or_else(|| Err(io::ErrorKind::AlreadyExists.into()));
     match beside.and_then(|(file, tmp)| fill_and_rename(file, &tmp, &path, html.as_bytes())) {
