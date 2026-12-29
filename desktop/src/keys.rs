@@ -16,6 +16,7 @@ pub enum Command {
     GesturesBar,
     SidebarChats,
     SidebarBookmarks,
+    BookmarksBar,
     ShowLibrary,
     ReadingList,
     DuplicateTab,
@@ -338,6 +339,7 @@ pub const ALL: &[Spec] = &[
     Spec { command: Command::ShowLibrary, id: "tarn.library", title: "Show Library", group: "Library", default: "mod+shift+a" },
     Spec { command: Command::NewSpace, id: "tarn.new-space", title: "New Space…", group: "Spaces", default: "mod+shift+s" },
     Spec { command: Command::TabsOnTop, id: "tarn.tabs-on-top", title: "Tabs on Top", group: "Window", default: "mod+alt+shift+t" },
+    Spec { command: Command::BookmarksBar, id: "tarn.bookmarks-bar", title: "Bookmarks Bar", group: "Window", default: "mod+shift+b" },
 ];
 
 const UNBOUND: &[Spec] = &[

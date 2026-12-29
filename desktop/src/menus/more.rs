@@ -72,7 +72,7 @@ pub fn clear_history(s: &mut State, anchor: &str, tx: &mut Tx) {
 pub fn bookmark(s: &mut State, id: store::Id, anchor: String, tx: &mut Tx) {
     let marks = s.bookmarks();
     let Some(mark) = marks.iter().find(|b| b.id == id).cloned() else { return };
-    let ordered = s.library.query.text.trim().is_empty();
+    let ordered = s.library.shelf.is_none() || s.library.query.text.trim().is_empty();
     let step = |up| ordered && browser_core::bookmarks::step_among_alike(&marks, id, up).is_some();
     let mut entries = Vec::new();
     if mark.url.is_some() {
@@ -95,9 +95,16 @@ pub fn bookmark(s: &mut State, id: store::Id, anchor: String, tx: &mut Tx) {
     open(s, tx, anchor, Side::Bottom, Align::End, 220.0, entries, move |s, picked, tx| match picked {
         "open" => s.new_tab(mark.url.as_deref().unwrap_or_default()),
         "copy" => tx.copy(mark.url.clone().unwrap_or_default()),
-        "rename" => s.rename_mark(id),
+        "rename" => {
+            s.show_mark(id);
+            s.rename_mark(id);
+        }
         "move" => move_bookmark(s, id, row.clone(), tx),
-        "folder" => s.new_mark_folder(),
+        "folder" => {
+            s.show_shelf(Shelf::Bookmarks);
+            s.open_folder(mark.parent_id);
+            s.new_mark_folder();
+        }
         "up" | "down" => s.step_mark(id, picked == "up"),
         "delete" => delete_bookmark(s, id, row.clone(), tx),
         _ => {}

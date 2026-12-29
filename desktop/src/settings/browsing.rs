@@ -345,6 +345,7 @@ pub fn layout(s: &State, p: &Palette) -> Vec<El> {
     let mut rows = vec![
         layout_row(s, p),
         search_bar(s, p),
+        core_row("Bookmarks bar", "Your bookmarks and folders in a row above the page. It shows once there is a bookmark.", prefs::BOOKMARKS_BAR, s, p),
         setting_row("Tab rows", "", dropdown("density", DENSITY, prefs::COMPACT.on(&s.core.disk), p, |s, v| s.set_switch(prefs::COMPACT, v)), p),
     ];
     rows.extend(more(s, "layout", "More", "Hide the sidebar or the toolbar.", p, || hidden(s, p)));

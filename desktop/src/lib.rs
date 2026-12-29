@@ -20,6 +20,7 @@ mod icons;
 mod keys;
 mod library;
 mod load_error;
+mod marks_bar;
 mod media;
 mod menubar;
 mod menus;

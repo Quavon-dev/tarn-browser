@@ -34,6 +34,19 @@ Reference: `desktop/src/library/import.rs` (`pick_bookmark_file`, `export_bookma
 - [ ] iOS — `mobile/ios/Tarn`: both in the bookmarks' menu, through the system's document picker
 - [ ] Android — as iOS, in `mobile/android/host`; `write` needs a path, so save `html` through the picked document
 
+### Bookmarks bar (2026-12-29)
+
+What it does: the profile's top-level bookmarks and folders in a row above the page, off by default;
+a folder opens as a menu with Open All in New Tabs. It takes no room without bookmarks.
+Shared API: `browser_core::prefs::BOOKMARKS_BAR`, `browser_core::bookmarks::open_all` (what opens and
+what is asked first).
+Reference: `desktop/src/marks_bar.rs`.
+
+- [x] macOS, Windows, Linux — the Rune desktop shell
+- [ ] iOS — `mobile/ios/Tarn`: on the iPad, under the bar with the address; an iPhone has no room for a
+  row, so there only Open All in New Tabs in a folder's menu
+- [ ] Android — as iOS, in `mobile/android/host`, the row on tablets
+
 ### A mark on a space with its own sign-ins (2026-12-28)
 
 What it does: a key beside the space's name shows that it keeps cookies and site data of its own.

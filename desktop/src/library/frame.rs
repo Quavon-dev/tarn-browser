@@ -66,8 +66,13 @@ impl Shelf {
 impl State {
     /// The width of the card a page lies in.
     pub fn page_room(&self) -> f32 {
+        self.library.room.unwrap_or_else(|| self.card_room())
+    }
+
+    /// The same from the window's own measures.
+    pub fn card_room(&self) -> f32 {
         let beside = if self.docked() { self.sidebar_width + design::size::INSET } else { 0.0 };
-        self.library.room.unwrap_or_else(|| self.size().map_or(WIDTH, |[w, _]| w - beside - self.beside_page()))
+        self.size().map_or(WIDTH, |[w, _]| w - beside - self.beside_page())
     }
 
     pub fn narrow_page(&self) -> bool {

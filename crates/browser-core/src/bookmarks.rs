@@ -94,6 +94,30 @@ pub fn summary(bookmarks: &[Bookmark], folder: Option<Id>) -> String {
     held.note
 }
 
+/// Opening more pages of a folder at once is asked about first, and no more than the most open.
+const OPEN_ALL_ASKS: usize = 15;
+const OPEN_ALL_MOST: usize = 100;
+
+/// What Open All in a folder does.
+#[derive(Debug, PartialEq, Eq)]
+pub struct OpenAll {
+    pub urls: Vec<String>,
+    /// What is asked first and what it means, where that many pages need a yes.
+    pub asks: Option<(String, String)>,
+}
+
+/// Opens the pages right in `folder`, not those of the folders in it.
+pub fn open_all(bookmarks: &[Bookmark], folder: Id) -> OpenAll {
+    let pages = || bookmarks.iter().filter(|b| b.parent_id == Some(folder)).filter_map(|b| b.url.clone());
+    let (all, urls) = (pages().count(), pages().take(OPEN_ALL_MOST).collect::<Vec<_>>());
+    let asks = (all > OPEN_ALL_ASKS).then(|| {
+        let means =
+            if all > urls.len() { format!("The folder has {all} pages; the first {} open.", urls.len()) } else { "Each opens in a tab of its own.".into() };
+        (format!("Open {} pages?", urls.len()), means)
+    });
+    OpenAll { urls, asks }
+}
+
 pub const SIDEBAR_SHOWN: usize = 50;
 const SIDEBAR_DEPTH: usize = 8;
 
@@ -289,6 +313,25 @@ mod tests {
         assert_eq!(subtree(&marks, 4), HashSet::from([4]));
         assert_eq!(move_targets(&marks, 1).iter().map(|b| b.id).collect::<Vec<_>>(), [4]);
         assert_eq!(move_targets(&marks, 3).iter().map(|b| b.id).collect::<Vec<_>>(), [1, 2, 4]);
+    }
+
+    #[test]
+    fn opening_a_whole_folder_asks_above_fifteen_pages_and_stops_at_a_hundred() {
+        let folder = |pages: Id| {
+            let mut marks =
+                vec![mark(1, None, None), mark(2, Some(1), None), mark(3, Some(2), Some("https://deeper.test/")), mark(4, None, Some("https://b.test/"))];
+            marks.extend((0..pages).map(|n| mark(10 + n, Some(1), Some("https://a.test/"))));
+            open_all(&marks, 1)
+        };
+        assert_eq!(folder(0), OpenAll { urls: vec![], asks: None });
+        let few = folder(15);
+        assert_eq!((few.urls.len(), few.asks), (15, None));
+        assert!(!few.urls.iter().any(|url| url.contains("deeper")), "a folder in it keeps its pages");
+        let many = folder(16);
+        assert_eq!((many.urls.len(), many.asks.unwrap().0.as_str()), (16, "Open 16 pages?"));
+        let most = folder(240);
+        assert_eq!(most.urls.len(), 100);
+        assert_eq!(most.asks.unwrap(), ("Open 100 pages?".into(), "The folder has 240 pages; the first 100 open.".into()));
     }
 
     #[test]

@@ -71,6 +71,9 @@ All notable changes to Tarn are documented in this file. The format is based on
 - The Rune desktop preview imports bookmarks from an HTML file, as every browser saves one, and exports all
   bookmarks of a profile to one. Both are in the Bookmarks menu, the command palette and on the Bookmarks
   page. What comes in goes into a folder of its own, "Imported from Bookmark File".
+- The Rune desktop preview has a bookmarks bar above the page, off until you turn it on in
+  Settings › Appearance, the View menu, the command palette or with ⇧⌘B (Ctrl+Shift+B). Folders open as
+  menus with Open All in New Tabs, and what does not fit is in a menu at the bar's end.
 - The first launch of the Rune desktop preview is the one Tarn's other desktop apps have: an intro and
   five scenes over the whole window, and "Set up every detail" goes through twelve steps beside a live
   preview.

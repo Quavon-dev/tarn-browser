@@ -155,6 +155,7 @@ fn words(c: Command) -> &'static str {
         Command::PauseSite => "adblock ads shield allow",
         Command::ClearHistory => "delete browsing data",
         Command::ClearSite => "delete cookies cache storage",
+        Command::BookmarksBar => "favorites favourites links row toolbar",
         Command::ImportBookmarks | Command::ExportBookmarks => "html netscape favorites favourites backup",
         Command::Extensions | Command::InstallExtension => "addons plugins",
         Command::CleanUp | Command::GroupWithAssistant => "group sort organise organize",

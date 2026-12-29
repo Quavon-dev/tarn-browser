@@ -504,6 +504,8 @@ pub struct State {
     pub docks: std::cell::Cell<([bool; 2], Option<std::time::Instant>)>,
     /// How much of the window's top right its own buttons take.
     pub buttons: std::cell::Cell<f32>,
+    /// Whether the bookmarks bar stands above the page, as last drawn.
+    pub marks_bar: std::cell::Cell<bool>,
     /// The size the window was last drawn at; a new window hears of its own only once it moves.
     pub drawn_size: std::cell::Cell<Option<[f32; 2]>>,
     /// The page last drawn under the whole window, and since when it is covered.
@@ -821,6 +823,7 @@ impl State {
             drawn_at: std::cell::Cell::new(None),
             docks: std::cell::Cell::default(),
             buttons: std::cell::Cell::default(),
+            marks_bar: std::cell::Cell::default(),
             drawn_size: std::cell::Cell::default(),
             page_leaves: std::cell::Cell::new(None),
             sheet_kind: Default::default(),
