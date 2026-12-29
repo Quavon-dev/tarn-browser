@@ -122,9 +122,13 @@ impl SyncDir for FsDir {
             _ => {}
         }
         let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        std::fs::rename(tmp, self.0.join(name))
+        let written = file.write_all(bytes).and_then(|()| file.sync_all());
+        drop(file);
+        let written = written.and_then(|()| std::fs::rename(&tmp, self.0.join(name)));
+        if written.is_err() {
+            std::fs::remove_file(&tmp).ok();
+        }
+        written
     }
 }
 
@@ -687,6 +691,14 @@ mod tests {
         std::os::unix::fs::symlink(outside.path(), folder.path().join("y.tarnsync")).unwrap();
         assert!(FsDir(folder.path().to_owned()).read("y.tarnsync").is_err());
         assert_eq!(FsDir(folder.path().to_owned()).read("x.tarnsync").unwrap(), b"new");
+    }
+
+    #[test]
+    fn a_write_that_fails_leaves_nothing_behind() {
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(folder.path().join("x.tarnsync/full")).unwrap();
+        assert!(FsDir(folder.path().to_owned()).write_atomic("x.tarnsync", b"new").is_err());
+        assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 1);
     }
 
     #[test]

@@ -2057,12 +2057,36 @@ fn the_import_card_offers_each_browser_profile_and_what_comes_with_it() {
             rt.update(move |s, _| s.library.import.pretend(runs));
             settle(&mut rt);
             assert_eq!((focused(&mut rt), rt.find("import-all").is_none()), (Some("source-2".into()), runs), "the keyboard waits at the browser");
+            assert_eq!(rt.find("import-file").is_none(), runs);
         }
         rt.update(|s, _| s.private_space());
         rt.update(|s, _| s.show_shelf(Shelf::Import));
         rt.update(move |s, _| s.library.import.sources = vec![source(import::Browser::Firefox, "work")]);
         settle(&mut rt);
-        assert!(rt.find("import-note").is_some() && rt.find("import-all").is_none() && rt.find("source-0").is_none(), "refused with its reason");
+        assert!(
+            rt.find("import-note").is_some() && rt.find("import-all").is_none() && rt.find("import-file").is_none() && rt.find("source-0").is_none(),
+            "refused with its reason"
+        );
+    }
+}
+
+#[test]
+fn the_bookmarks_page_offers_files_outside_a_private_space() {
+    use crate::library::Shelf;
+    for size in [(1280.0, 800.0), (720.0, 480.0)] {
+        let mut rt = window_of(size, |s| s.show_shelf(Shelf::Bookmarks));
+        rt.click("marks-more");
+        settle(&mut rt);
+        let shown = rt.elements();
+        for name in ["Import Bookmarks from File…", "Export Bookmarks…"] {
+            assert!(shown.iter().any(|e| e.text.as_deref() == Some(name)), "{name} {size:?}");
+        }
+        rt.update(|s, _| s.private_space());
+        rt.update(|s, _| s.show_shelf(Shelf::Bookmarks));
+        settle(&mut rt);
+        assert!(rt.find("new-mark-folder").is_some() && rt.find("marks-more").is_none());
+        let known = rt.state.palette_state();
+        assert!([crate::keys::Command::ImportBookmarks, crate::keys::Command::ExportBookmarks].iter().all(|c| !rt.state.runs(*c, &known)));
     }
 }
 

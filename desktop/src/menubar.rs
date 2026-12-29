@@ -288,6 +288,8 @@ const BOOKMARKS: &[Row] = &[
     Run(C::AddQuickLink),
     Run(C::ShowBookmarks),
     When(C::ImportData),
+    When(C::ImportBookmarks),
+    When(C::ExportBookmarks),
     List(Listed::Bookmarks),
     List(Listed::Folders),
 ];

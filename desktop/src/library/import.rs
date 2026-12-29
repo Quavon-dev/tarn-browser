@@ -2,17 +2,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Import from another browser: read on a worker thread, where macOS may show its keychain
-//! question, then written here a batch per frame.
+//! question, then written here a batch per frame. Bookmark files come in and go out here too.
 
 use std::cell::Cell;
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::{Duration, Instant};
 
+use browser_core::bookmark_html;
 use browser_core::import::{self as data, Kinds, PendingHistory, Read, Report};
-use import::Source;
-use rune::{Pixels, Waker};
+use import::{Bookmark, Parsed, Source};
+use rune::{FileDialogOptions, Pixels, Tx, Waker};
 use store::Id;
 
 use crate::state::{State, now};
@@ -22,6 +24,8 @@ const TIMEOUT: Duration = Duration::from_secs(120);
 
 /// How often the reading thread and the engine are asked whether they are done.
 const ANSWER_CHECK: Duration = Duration::from_millis(50);
+
+const REFUSED_SINCE: &str = "Nothing was imported: this profile can no longer take imported data.";
 
 #[derive(Default)]
 pub struct Import {
@@ -33,6 +37,8 @@ pub struct Import {
     /// The one picked on the Import page.
     pub picked: usize,
     job: Option<Job>,
+    /// The bookmark file being read, and the profile it goes into.
+    file: Option<(Id, Receiver<import::Result<Parsed<Bookmark>>>)>,
     /// How the last import went, shown above the list.
     pub note: Option<String>,
 }
@@ -81,12 +87,13 @@ impl Import {
 
     /// When the running import takes its next step; nothing else wakes the window for it.
     pub fn due(&self) -> Option<Duration> {
-        self.job.as_ref().map(|j| if matches!(j.stage, Stage::History(..)) { data::BATCH_PAUSE } else { ANSWER_CHECK })
+        let job = self.job.as_ref().map(|j| if matches!(j.stage, Stage::History(..)) { data::BATCH_PAUSE } else { ANSWER_CHECK });
+        job.or(self.file.as_ref().map(|_| ANSWER_CHECK))
     }
 
-    /// The browser being imported from.
+    /// What is being imported from.
     pub fn running(&self) -> Option<&'static str> {
-        self.job.as_ref().map(|j| j.name)
+        self.job.as_ref().map(|j| j.name).or(self.file.as_ref().map(|_| "a bookmark file"))
     }
 }
 
@@ -108,7 +115,7 @@ impl State {
     /// Imports from a source: everything it has, or its history and bookmarks only.
     pub fn start_import(&mut self, ix: usize, everything: bool) {
         let (Some(source), Some((private, profile))) = (self.library.import.sources.get(ix).cloned(), self.model.profile()) else { return };
-        if self.library.import.job.is_some() || self.import_refused().is_some() || !self.engine.open_profile(&self.core, private, profile) {
+        if self.library.import.running().is_some() || self.import_refused().is_some() || !self.engine.open_profile(&self.core, private, profile) {
             return;
         }
         let kinds = Kinds::chosen(&source, everything);
@@ -117,6 +124,71 @@ impl State {
         std::thread::spawn(move || tx.send(Box::new(data::read(&source, kinds))));
         self.library.import.note = None;
         self.library.import.job = Some(Job { name, browser, profile, stage: Stage::Reading(rx) });
+    }
+
+    /// Asks for a bookmark file to add to the shown profile.
+    pub fn pick_bookmark_file(&mut self, tx: &mut Tx) {
+        if self.library.import.running().is_some() {
+            return;
+        }
+        if let Some(why) = self.import_refused() {
+            return self.show_toast(why);
+        }
+        let Some(profile) = self.saved_profile() else { return };
+        let filters = vec![("Bookmarks".to_owned(), bookmark_html::EXTENSIONS.map(str::to_owned).into())];
+        tx.open_file(FileDialogOptions { title: "Import Bookmarks".into(), filters, ..Default::default() }, move |s: &mut State, picked, _| {
+            if let Ok(Some(path)) = picked {
+                s.read_bookmark_file(profile, path);
+            }
+        });
+    }
+
+    fn read_bookmark_file(&mut self, profile: Id, path: PathBuf) {
+        if self.library.import.running().is_some() {
+            return;
+        }
+        let (tx, rx) = channel();
+        std::thread::spawn(move || tx.send(bookmark_html::read(&path)));
+        self.library.import.note = None;
+        self.library.import.file = Some((profile, rx));
+    }
+
+    /// Adds what was read from a bookmark file; true once that is done.
+    fn poll_bookmark_file(&mut self) -> bool {
+        let Some((profile, rx)) = &self.library.import.file else { return false };
+        let read = match rx.try_recv() {
+            Ok(read) => read,
+            Err(TryRecvError::Empty) => return false,
+            Err(TryRecvError::Disconnected) => Err(import::Error::Format("bookmarks")),
+        };
+        let added = match read {
+            Ok(parsed) => self.core.import_bookmark_file(*profile, &parsed),
+            Err(e) => Ok(Err(e)),
+        };
+        self.library.import.file = None;
+        let note = added.map_or_else(|_| REFUSED_SINCE.to_owned(), |added| bookmark_html::summary(&added));
+        self.show_toast(note.clone());
+        self.library.import.note = Some(note);
+        true
+    }
+
+    /// Saves every bookmark of the profile as one bookmark file where the user says.
+    pub fn export_bookmarks(&mut self, tx: &mut Tx) {
+        if self.saved_profile().is_none() {
+            return self.show_toast("A private space's bookmarks are never kept");
+        }
+        let marks = self.bookmarks();
+        if marks.is_empty() {
+            return self.show_toast(bookmark_html::NONE_TO_EXPORT);
+        }
+        let options = FileDialogOptions { title: "Export Bookmarks".into(), file_name: Some(bookmark_html::EXPORT_NAME.into()), ..Default::default() };
+        tx.save_file(options, move |s: &mut State, picked, _| {
+            let Ok(Some(path)) = picked else { return };
+            match bookmark_html::write(&path, &bookmark_html::html(&marks)) {
+                Ok(()) => s.offer("Bookmarks exported", "Show", move |_, _| crate::native::reveal_in_finder(&path)),
+                Err(e) => s.show_toast(format!("The bookmarks could not be saved: {e}")),
+            }
+        });
     }
 
     fn write_import(&mut self, job: &Job, mut read: Box<Read>) -> Result<Stage, data::Refused> {
@@ -136,7 +208,7 @@ impl State {
 
 /// Takes the running import one step on; true when the shelf shows something new.
 pub fn poll(s: &mut State) -> bool {
-    let Some(mut job) = s.library.import.job.take() else { return false };
+    let Some(mut job) = s.library.import.job.take() else { return s.poll_bookmark_file() };
     let next = match std::mem::replace(&mut job.stage, Stage::Cookies(Rc::default(), Instant::now())) {
         Stage::Reading(rx) => match rx.try_recv() {
             Ok(mut read) => match PendingHistory::take(&mut read, &s.core.disk, job.profile) {
@@ -168,7 +240,7 @@ pub fn poll(s: &mut State) -> bool {
         }
         Err((note, report)) => {
             s.setup_imported(report.as_ref());
-            let note = note.unwrap_or_else(|| "Nothing was imported: this profile can no longer take imported data.".into());
+            let note = note.unwrap_or_else(|| REFUSED_SINCE.into());
             s.show_toast(format!("Import from {} finished", job.name));
             s.library.import.note = Some(note);
             // Imported spaces and their tabs show at once.
@@ -184,6 +256,32 @@ pub fn poll(s: &mut State) -> bool {
 mod tests {
     use super::*;
     use crate::state::tests::fresh;
+
+    #[test]
+    fn a_bookmark_file_is_read_beside_the_window_and_says_what_came_in() {
+        let mut s = fresh();
+        let profile = s.model.profile().unwrap().1;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("b.html");
+        std::fs::write(&path, "<DL><DT><A HREF=https://a.test/>A</A><DT><A HREF=about:blank>No</A></DL>").unwrap();
+        let read = |s: &mut State| {
+            s.read_bookmark_file(profile, path.clone());
+            assert_eq!((s.library.import.running(), s.library.import.due()), (Some("a bookmark file"), Some(ANSWER_CHECK)));
+            let since = Instant::now();
+            while !poll(s) {
+                assert!(since.elapsed() < Duration::from_secs(20));
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            assert_eq!((s.library.import.running(), s.library.import.due()), (None, None));
+            s.library.import.note.clone().unwrap()
+        };
+        assert_eq!(read(&mut s), "1 bookmark imported, 1 skipped");
+        assert_eq!(s.bookmarks().iter().map(|b| b.title.as_str()).collect::<Vec<_>>(), ["Imported from Bookmark File", "A"]);
+        assert_eq!(read(&mut s), "0 bookmarks imported, 2 skipped");
+        s.core.disk.set_profile_shield_level(profile, shield::ShieldLevel::Lockdown).unwrap();
+        assert_eq!(read(&mut s), REFUSED_SINCE, "it went to Lockdown while the picker was open");
+        assert_eq!(s.bookmarks().len(), 2);
+    }
 
     #[test]
     fn an_import_wakes_the_window_for_its_next_step_until_it_is_done() {

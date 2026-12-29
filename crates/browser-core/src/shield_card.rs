@@ -322,7 +322,7 @@ fn material(look: &Look, back: bool, engraved: bool) -> String {
     out
 }
 
-fn escape(text: &str) -> String {
+pub(crate) fn escape(text: &str) -> String {
     text.chars()
         .map(|c| match c {
             '&' => "&amp;".to_owned(),

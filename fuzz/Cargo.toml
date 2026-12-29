@@ -110,6 +110,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "bookmark_html"
+path = "fuzz_targets/bookmark_html.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "github_fetch"
 path = "fuzz_targets/github_fetch.rs"
 test = false

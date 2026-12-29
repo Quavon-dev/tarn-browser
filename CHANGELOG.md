@@ -68,6 +68,9 @@ All notable changes to Tarn are documented in this file. The format is based on
 - In the Rune desktop preview the reader looks like a page of a book, with how long the article takes
   to read, and a page's source shows its tags, attributes and values in colour. The buttons of both
   float over the page.
+- The Rune desktop preview imports bookmarks from an HTML file, as every browser saves one, and exports all
+  bookmarks of a profile to one. Both are in the Bookmarks menu, the command palette and on the Bookmarks
+  page. What comes in goes into a folder of its own, "Imported from Bookmark File".
 - The first launch of the Rune desktop preview is the one Tarn's other desktop apps have: an intro and
   five scenes over the whole window, and "Set up every detail" goes through twelve steps beside a live
   preview.

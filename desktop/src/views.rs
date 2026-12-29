@@ -463,6 +463,8 @@ fn perform(s: &mut State, c: Command, tx: &mut Tx) {
                 s.toggle_shelf(shelf);
             }
         }
+        Command::ImportBookmarks => s.pick_bookmark_file(tx),
+        Command::ExportBookmarks => s.export_bookmarks(tx),
         Command::NewNote => s.new_entry(crate::library::Shelf::Notes),
         Command::NewSnippet => s.new_entry(crate::library::Shelf::Snippets),
         Command::NewEasel => s.new_entry(crate::library::Shelf::Easels),

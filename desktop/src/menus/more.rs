@@ -104,6 +104,14 @@ pub fn bookmark(s: &mut State, id: store::Id, anchor: String, tx: &mut Tx) {
     });
 }
 
+/// Bringing bookmarks in from a file and saving them as one.
+pub fn bookmark_files(s: &mut State, tx: &mut Tx) {
+    let known = s.palette_state();
+    let ways = [(Command::ImportBookmarks, "file-down"), (Command::ExportBookmarks, "share")];
+    let entries = ways.into_iter().filter(|(c, _)| s.runs(*c, &known)).map(|(c, icon)| with_icon(s, c, icon)).collect();
+    open(s, tx, "marks-more", Side::Bottom, Align::End, 260.0, entries, run_item);
+}
+
 /// The menu of a page in History, or of an open tab in Memory.
 pub fn page(s: &mut State, url: &str, title: &str, tab: Option<TabKey>, anchor: String, tx: &mut Tx) {
     let Some(profile) = s.model.profile() else { return };

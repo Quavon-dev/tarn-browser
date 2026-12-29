@@ -117,7 +117,10 @@ pub(super) fn acts(s: &State, shelf: Shelf, p: &Palette) -> Vec<El> {
     };
     let mut acts: Vec<El> = Vec::new();
     match shelf {
-        Shelf::Bookmarks => acts.push(frame::button(s, "new-mark-folder", Some("folder-plus"), "New Folder", p, |s, _| s.new_mark_folder())),
+        Shelf::Bookmarks => {
+            acts.push(frame::button(s, "new-mark-folder", Some("folder-plus"), "New Folder", p, |s, _| s.new_mark_folder()));
+            acts.extend((!private).then(|| frame::round_button(s, "marks-more", "ellipsis", "Import or export", p, more::bookmark_files)));
+        }
         Shelf::History | Shelf::Downloads | Shelf::Memory if bare => {}
         Shelf::History => acts.push(frame::button(s, "clear-visits", Some("trash"), "Clear…", p, |s, tx| more::clear_history(s, "clear-visits", tx))),
         Shelf::Downloads => acts.push(frame::button(s, "clear-downloads", None, "Clear List", p, |s, _| s.clear_downloads())),
