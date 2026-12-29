@@ -13,7 +13,7 @@ end = lines.index("      - cargo-sources.json", start)
 local = [
     "      - type: dir",
     "        path: ../../..",
-    "        skip: [.git, target, linux/target, linux/dist, mobile, linux/evidence, docs/media]",
+    "        skip: [.git, target, desktop/target, linux/target, linux/dist, mobile, linux/evidence, docs/media]",
 ]
 open(sys.argv[2], "w").write("\n".join(lines[:start] + local + lines[end:]))
 EOF

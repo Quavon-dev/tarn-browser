@@ -101,7 +101,7 @@ Settings › Protection › Connections Tarn makes on macOS, Windows and Linux.
 
 | Connection | Receiver | What they see | Status |
 |---|---|---|---|
-| Update check | GitHub (Releases of this repository) | Your IP address and Tarn version (on Windows only your IP address: Tarn fetches the signed `windows-update.json` and, when it names a later version, downloads that installer; a portable Tarn downloads nothing and offers the release page); from the `nightly` release in place of the latest one while Settings › Advanced › Nightly builds is on | Once a day while Settings › Advanced › Check for updates automatically is on (the default; on Windows an hour after a check that failed), and when you choose Tarn › Check for Updates… or Settings › Advanced › Check Now, on macOS and Windows |
+| Update check | GitHub (Releases of this repository) | Your IP address and Tarn version (on Windows only your IP address: Tarn fetches the signed `windows-update.json` and, when it names a later version, downloads that installer; a portable Tarn downloads nothing and offers the release page); from the `nightly` release in place of the latest one while Settings › Advanced › Nightly builds is on (in the new desktop app these settings are in Settings › About) | Once a day while Settings › Advanced › Check for updates automatically is on (the default; on Windows an hour after a check that failed), and when you choose Tarn › Check for Updates… or Settings › Advanced › Check Now, on macOS and Windows |
 | Filter-list update | GitHub (Releases of this repository) | Your IP address. Every list is downloaded whatever you switched on, so the download does not reveal your blocking choices | Once a day, on macOS, Windows, Linux, iOS and Android (on iOS and Android while Tarn is open); switch off in Settings › Protection (Download filter-list updates on iOS and Android) |
 | Fraudulent-website check | Apple, which relays Google Safe Browsing; done by WebKit itself, on macOS and iOS. On Android, Google directly, done by the system WebView's Safe Browsing | Shortened hashes of the addresses you visit, not the addresses | While "Block dangerous sites" is on (the default; Malware in Settings › Protection on iOS and Android); off with that switch. Windows and Linux make no such check |
 | Extension catalog and downloads | GitHub (the repository you name, or the official catalog in `Quavon-dev/tarn-extensions`, not offered yet because its signing key is not set) | Your IP address and which repository or extension you install or check | Only when you click Install, Check for Updates or Show Official Extensions in Settings › Extensions & AI; an Install in Tarn link from extensions.tarnbrowser.com makes no request until you click Install on the confirmation it opens there; switch off in Settings › Protection (installing from a file keeps working) |
@@ -166,7 +166,10 @@ Tarn tells you that Chromium connects to Google. When a profile uses Chromium:
 
 - Chromium's data (cookies, cache, storage) lives in `~/Library/Application Support/Tarn/Chromium`,
   for one profile only; deleting that profile's website data or the profile deletes it, and private
-  and other profiles never use Chromium.
+  and other profiles never use Chromium. The new desktop app, which nightly builds carry, keeps it in
+  `Chromium-OSR` beside that folder, apart for each profile except those you made to share cookies and
+  site data. Going back to a release leaves
+  `Chromium-OSR` there until you delete it yourself.
 - Chromium itself writes `~/Library/Application Support/Google/RLZ/RlzStore.plist` (shared with
   Google Chrome, so Tarn leaves it alone) and a `Tarn Safe Storage` item in your login keychain,
   which encrypts its cookies.

@@ -100,7 +100,7 @@ jobs:
       # --all would also check the vendored crates of Rune.
       - run: cargo fmt -p tarn-desktop -p tarn-page-display -p tarn-desktop-dll --check
         working-directory: desktop
-      - run: scripts/check-workflows.sh && scripts/check-workflows.test.sh && scripts/ci-changes.test.sh && scripts/check-dco.test.sh && scripts/attestation.test.sh
+      - run: scripts/check-workflows.sh && scripts/check-workflows.test.sh && scripts/ci-changes.test.sh && scripts/check-dco.test.sh && scripts/attestation.test.sh && scripts/shipped-apps.test.sh
       - run: python3 scripts/mobile-store.test.py
       - run: scripts/third-party-licenses.sh --check
       - run: cargo clippy $CRATES --all-targets --locked -- -D warnings

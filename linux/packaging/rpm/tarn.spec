@@ -11,20 +11,25 @@ BuildRequires:  gstreamer1-devel gstreamer1-plugins-base-devel
 Requires:       webkitgtk6.0
 Requires:       gtk4
 Requires:       hicolor-icon-theme
+%if "%{getenv:TARN_APPS}" == "next"
+# Opened at run time, so rpm does not find them.
+Requires:       libfontconfig.so.1()(64bit) libvulkan.so.1()(64bit) libwayland-client.so.0()(64bit)
+Requires:       libX11.so.6()(64bit) libxcb.so.1()(64bit)
+Requires:       libxkbcommon.so.0()(64bit) libxkbcommon-x11.so.0()(64bit)
+Recommends:     mesa-vulkan-drivers
+%endif
 
 %global debug_package %{nil}
 
 %description
-Tarn with Shield levels, profiles and a private space, built on Native Shell and the
-distribution's WebKitGTK 6.0.
+Tarn with Shield levels, profiles and a private space, on the distribution's WebKitGTK 6.0.
 
 %prep
 %autosetup -n tarn-browser-%{version}
 
 %build
-cd linux
-cargo build --release --locked
-cargo build --release --locked --manifest-path ../crates/cli-bridge/Cargo.toml --target-dir "${CARGO_TARGET_DIR:-target}"
+export RUSTFLAGS="$RUSTFLAGS -Cdebuginfo=0"
+sh linux/packaging/build.sh
 
 %install
 TARN_BIN=${CARGO_TARGET_DIR:-linux/target}/release/tarn sh linux/packaging/install.sh %{buildroot}

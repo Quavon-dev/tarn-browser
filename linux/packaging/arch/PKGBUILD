@@ -7,14 +7,15 @@ url='https://github.com/Quavon-dev/tarn-browser'
 license=('GPL-3.0-or-later')
 depends=('webkitgtk-6.0' 'gtk4' 'glib2' 'gstreamer' 'gst-plugins-base-libs' 'hicolor-icon-theme')
 makedepends=('cargo')
+_apps=${TARN_APPS:-current}
+[[ $_apps != next ]] || depends+=('fontconfig' 'libx11' 'libxcb' 'libxkbcommon' 'libxkbcommon-x11' 'vulkan-icd-loader' 'wayland')
 options=('!lto' '!debug')
 source=("tarn-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
 sha256sums=('SKIP')
 
 build() {
-  cd "tarn-browser-$pkgver/linux"
-  cargo build --release --locked
-  cargo build --release --locked --manifest-path ../crates/cli-bridge/Cargo.toml --target-dir "${CARGO_TARGET_DIR:-target}"
+  cd "tarn-browser-$pkgver"
+  TARN_APPS=$_apps sh linux/packaging/build.sh
 }
 
 package() {

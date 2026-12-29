@@ -4,17 +4,16 @@
 # Collects Tarn, the CEF runtime it loads from its own folder and the licence texts into DIR (Git
 # Bash on Windows, with the Windows SDK and MSVC tools installed). tarn.exe is CEF's bootstrap
 # launcher, which starts the Chromium sandbox and loads Tarn from tarn.dll, the release build
-# of the crate packaging/windows/app.conf names (desktop/dll, or crates/app-dll for the GPUI app);
+# of crates/app-dll or, where scripts/shipped-apps.sh says next, of desktop/dll;
 # it gets Tarn's icon, name and version, manifest and the 8 MiB main-thread stack the development tarn.exe links with.
 # Unsigned: sign tarn.exe and tarn.dll with the same certificate, or the launcher refuses the DLL.
 set -euo pipefail
 cef="${CEF_PATH:?CEF_PATH must name the unpacked windows64 CEF build}"
 dest="${1:?usage: package-windows.sh DIR}"
-dll_crate="$(tr -d '\r' < packaging/windows/app.conf | sed -n 's/^dll_crate=//p')"
-case "$dll_crate" in
-  desktop/dll) dll=desktop/target/release/tarn_desktop_dll.dll licenses=third-party-licenses-desktop-windows.txt ;;
-  crates/app-dll) dll=target/release/app_dll.dll licenses=third-party-licenses-windows.txt ;;
-  *) echo "package-windows.sh: packaging/windows/app.conf names no known dll_crate: '$dll_crate'" >&2; exit 1 ;;
+apps="$(scripts/shipped-apps.sh)"
+case "$apps" in
+  next) dll=desktop/target/release/tarn_desktop_dll.dll licenses=third-party-licenses-desktop-windows.txt ;;
+  current) dll=target/release/app_dll.dll licenses=third-party-licenses-windows.txt ;;
 esac
 tool() {
   command -v "$1" || { find "/c/Program Files (x86)/Windows Kits/10/bin" "/c/Program Files/Microsoft Visual Studio" "/c/Program Files (x86)/Microsoft Visual Studio" -ipath "*/x64/$1" 2>/dev/null | grep -iv "/Hostx86/" || true; } | sort -V | tail -1

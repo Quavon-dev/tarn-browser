@@ -24,7 +24,7 @@ WebView2 plan and are kept for the security mapping; where they disagree, this s
   release ships that launcher as `tarn.exe` and Tarn as `tarn.dll` (`crates/app-dll`, a cdylib
   exporting `RunWinMain` that hands the launcher's sandbox information to
   `engine::chromium::set_sandbox_info`, then runs `app::run`; `desktop/dll` builds the same DLL
-  around the Rune shell; `packaging/windows/app.conf` names the one that is packaged). Every child starts through the
+  around the Rune shell; `packaging/apps.conf` decides which one is packaged). Every child starts through the
   launcher too, so renderers and the storage service run at untrusted integrity with a
   restricted token in a job, and the GPU process at low integrity with a restricted token
   (checked on a packaged build). The network service runs at medium integrity without a
@@ -371,7 +371,7 @@ If item 1 fails, the fallback is a sidebar in its own WebView2 with the stricter
 - Package: a per-user Inno Setup installer, signed; update payloads additionally carry the
   EdDSA signature checked by the updater (built, §0 "Release").
 - SBOM attached to Windows releases: `Tarn-<tag>-windows-x64.cdx.json`, the crates of
-  the DLL that `packaging/windows/app.conf` names, for `x86_64-pc-windows-msvc` (built, `docs/release.md`).
+  the DLL that `packaging/apps.conf` selects, for `x86_64-pc-windows-msvc` (built, `docs/release.md`).
 
 ## 7. Test plan
 

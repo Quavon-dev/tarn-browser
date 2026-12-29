@@ -252,7 +252,7 @@ jobs:
           [[ "$(git rev-parse "refs/heads/$BRANCH")" == "$COMMIT" && "$(git rev-list --count "$GITHUB_SHA..$COMMIT")" == 1 && "$(git rev-parse "$COMMIT^")" == "$GITHUB_SHA" ]] \
             || { echo "the bundle does not hold $COMMIT on $GITHUB_SHA as $BRANCH" >&2; exit 1; }
           extra="$(git diff --no-renames --name-only "$GITHUB_SHA" "$COMMIT" \
-            | grep -vxE 'packaging/cef\.lock|Cargo\.toml|Cargo\.lock|(linux|mobile|nsh-shared|fuzz|desktop)/Cargo\.lock|crates/[^/]+/Cargo\.toml|packaging/third-party-licenses(-[a-z]+)?\.txt|linux/packaging/flatpak/cargo-sources\.json' || true)"
+            | grep -vxE 'packaging/cef\.lock|Cargo\.toml|Cargo\.lock|(linux|mobile|nsh-shared|fuzz|desktop)/Cargo\.lock|crates/[^/]+/Cargo\.toml|packaging/third-party-licenses(-[a-z]+)*\.txt|linux/packaging/flatpak/cargo-sources\.json' || true)"
           [[ -z "$extra" ]] || { echo "the update commit also changes $extra" >&2; exit 1; }
       - id: token
         uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
@@ -340,7 +340,7 @@ jobs:
           parent="$(gh api "$api/commits/$COMMIT" --jq '.parents[0].sha')"
           gh api "$api/compare/$parent...$COMMIT" > compare.json
           extra="$(jq -r '.files[].filename' compare.json \
-            | grep -vxE 'packaging/cef\.lock|Cargo\.toml|Cargo\.lock|(linux|mobile|nsh-shared|fuzz|desktop)/Cargo\.lock|crates/[^/]+/Cargo\.toml|packaging/third-party-licenses(-[a-z]+)?\.txt|linux/packaging/flatpak/cargo-sources\.json' || true)"
+            | grep -vxE 'packaging/cef\.lock|Cargo\.toml|Cargo\.lock|(linux|mobile|nsh-shared|fuzz|desktop)/Cargo\.lock|crates/[^/]+/Cargo\.toml|packaging/third-party-licenses(-[a-z]+)*\.txt|linux/packaging/flatpak/cargo-sources\.json' || true)"
           [[ -z "$extra" ]] || { echo "the merge also changes $extra; release it by hand" >&2; exit 1; }
           # A cef crate other than the latest release's is never released from here, so a crate move
           # is not shipped by a later lock update either; report opens an issue for its release.

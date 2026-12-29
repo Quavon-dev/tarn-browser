@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # SPDX-FileCopyrightText: The Tarn contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
+# Bundles crates/app or, where scripts/shipped-apps.sh says next, desktop/ in the same layout.
 # TARN_PROFILE=debug bundles a debug build (tests: it reads TARN_TEST_FILTER_KEY).
 # The bundle embeds the CEF framework and helpers and runs without the App Sandbox.
-# TARN_EXTRA_FEATURES adds cargo features, e.g. app/translation (needs the macOS 26 SDK).
+# TARN_EXTRA_FEATURES adds cargo features, e.g. app/translation for crates/app (needs the macOS 26 SDK).
 # TARN_SIGN_IDENTITY=none leaves every binary unsigned, for release.yml's signing job
 # (scripts/codesign-app.sh). TARN_BUILD_VERSION gives a nightly its version (1.2.3.4).
 # TARN_LOCAL_CHROMIUM=1 lets a bundle without a reachable update feed open Chromium until 28 days
@@ -26,6 +27,7 @@ if [[ -z "$identity" || "$identity" == "-" ]]; then
   exit 1
 fi
 
+apps="$(scripts/shipped-apps.sh)"
 sparkle="$(scripts/fetch-sparkle.sh)"
 CEF_PATH="$(scripts/fetch-cef.sh)"
 export CEF_PATH
@@ -43,18 +45,25 @@ if [[ "$profile" == release ]]; then
   CXXFLAGS="${CXXFLAGS:+$CXXFLAGS }$maps"
   export RUSTFLAGS CFLAGS CXXFLAGS
 fi
-cargo build "${build[@]}" -p app -p chromium-helper -p cli-bridge --features "app/chromium,chromium-helper/chromium${TARN_EXTRA_FEATURES:+,$TARN_EXTRA_FEATURES}"
+if [[ "$apps" == next ]]; then
+  bin=tarn-desktop licenses=third-party-licenses-desktop.txt
+  cargo build "${build[@]}" --manifest-path desktop/Cargo.toml --target-dir target -p tarn-desktop ${TARN_EXTRA_FEATURES:+--features "$TARN_EXTRA_FEATURES"}
+  cargo build "${build[@]}" -p chromium-helper -p cli-bridge --features chromium-helper/chromium
+else
+  bin=tarn licenses=third-party-licenses.txt
+  cargo build "${build[@]}" -p app -p chromium-helper -p cli-bridge --features "app/chromium,chromium-helper/chromium${TARN_EXTRA_FEATURES:+,$TARN_EXTRA_FEATURES}"
+fi
 
 app="target/$profile/Tarn.app"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-cp "target/$profile/tarn" "$app/Contents/MacOS/tarn"
+cp "target/$profile/$bin" "$app/Contents/MacOS/tarn"
 cp "target/$profile/tarn-cli-bridge" "$app/Contents/MacOS/tarn-cli-bridge"
 cp packaging/Tarn.icns "$app/Contents/Resources/Tarn.icns"
 cp "$sparkle/LICENSE" "$app/Contents/Resources/Sparkle-LICENSE.txt"
 cp "$CEF_PATH/CREDITS.html" "$app/Contents/Resources/Chromium-CREDITS.html"
 cp "$CEF_PATH/LICENSE.txt" "$app/Contents/Resources/CEF-LICENSE.txt"
-cp packaging/third-party-licenses.txt "$app/Contents/Resources/Third-Party-Licenses.txt"
+cp "packaging/$licenses" "$app/Contents/Resources/Third-Party-Licenses.txt"
 cp LICENSE "$app/Contents/Resources/LICENSE.txt"
 sed "s/@VERSION@/$version/g" packaging/Info.plist > "$app/Contents/Info.plist"
 conf() { grep -E "^$1=" packaging/updates.conf | head -n1 | cut -d= -f2- || true; }

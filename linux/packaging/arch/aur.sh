@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: The Tarn contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Pushes the PKGBUILD of a release tag to the AUR package tarn: aur.sh <tag>, with the AUR account's
-# SSH key in AUR_SSH_PRIVATE_KEY. The source tarball's SHA-256 replaces SKIP.
+# SSH key in AUR_SSH_PRIVATE_KEY. The source tarball's SHA-256 replaces SKIP; it builds the app releases ship.
 set -eu
 tag=$1
 root=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -17,7 +17,12 @@ git -C "$root" show "refs/tags/$tag:linux/packaging/arch/PKGBUILD" > "$work/PKGB
 grep -qx "pkgver=${tag#v}" "$work/PKGBUILD" || { echo "the PKGBUILD of $tag is not version ${tag#v}" >&2; exit 1; }
 curl -fsSL -o "$work/source.tar.gz" "https://github.com/Quavon-dev/tarn-browser/archive/refs/tags/$tag.tar.gz"
 sum=$(sha256sum "$work/source.tar.gz" | cut -d' ' -f1)
-sed "s/^sha256sums=.*/sha256sums=('$sum')/" "$work/PKGBUILD" > "$work/aur/PKGBUILD"
+apps=current
+if git -C "$root" cat-file -e "refs/tags/$tag:packaging/apps.conf" 2>/dev/null; then
+  apps=$(git -C "$root" show "refs/tags/$tag:packaging/apps.conf" | sed -n 's/^release=//p')
+fi
+case $apps in current|next) ;; *) echo "packaging/apps.conf of $tag names no app" >&2; exit 1 ;; esac
+sed -e "s/^sha256sums=.*/sha256sums=('$sum')/" -e "s/^_apps=.*/_apps=$apps/" "$work/PKGBUILD" > "$work/aur/PKGBUILD"
 docker run --rm --platform linux/amd64 -v "$work/aur":/pkg archlinux:latest@sha256:d4594bb2300cba11f41c2f27923eb56f63d9988909c402f9c95517d1e362c899 \
   sh -c 'useradd -m builder && cd /pkg && su builder -c "makepkg --printsrcinfo" > .SRCINFO'
 cd "$work/aur"

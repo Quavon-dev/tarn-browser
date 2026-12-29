@@ -87,7 +87,7 @@ The Microsoft Visual C++ runtime (vcruntime140.dll), redistributed under the Vis
   x86_64-pc-windows-msvc "" "app cli-bridge"
 write third-party-licenses-linux.txt 'WebKitGTK, GTK and the other system libraries come from your distribution under their own licences.' \
   x86_64-unknown-linux-gnu "" tarn-linux linux/Cargo.toml cli-bridge
-write third-party-licenses-desktop.txt 'Chromium and the Chromium Embedded Framework: Chromium-CREDITS.html and CEF-LICENSE.txt.' \
+write third-party-licenses-desktop.txt $'Chromium and the Chromium Embedded Framework: Chromium-CREDITS.html and CEF-LICENSE.txt.\nSparkle: Sparkle-LICENSE.txt.' \
   aarch64-apple-darwin "" tarn-desktop desktop/Cargo.toml cli-bridge
 write third-party-licenses-desktop-windows.txt $'Chromium and the Chromium Embedded Framework: Chromium-CREDITS.html and CEF-LICENSE.txt.
 The Microsoft Visual C++ runtime (vcruntime140.dll), redistributed under the Visual Studio license terms.' \
