@@ -32,7 +32,8 @@ done
 repo="$(mktemp -d)"
 trap 'rm -rf "$repo" "${fake:-}"' EXIT
 commit() { git -C "$repo" -c commit.gpgsign=false -c user.name=t -c user.email=t@t commit -qm "$1"; }
-in_repo() { (cd "$repo" && env "$@" "$script" | grep -c '=true') || true; }
+count_on() { awk -F= '/=(true|false)$/ { n++ } $2 == "true" { on++ } END { print (n == 5 ? on + 0 : "no answer") }'; }
+in_repo() { (cd "$repo" && env "$@" "$script" | count_on) || true; }
 git -C "$repo" init -q
 mkdir -p "$repo/crates/x" && seq 1 50 > "$repo/crates/x/sec.rs" && git -C "$repo" add . && commit a
 mkdir "$repo/docs" && git -C "$repo" mv crates/x/sec.rs docs/sec.rs && commit b
@@ -61,7 +62,7 @@ case "$2" in
 esac
 GH
 chmod +x "$fake/gh"
-push() { env PATH="$fake:$PATH" EVENT=push GH_REPO=o/r SHA=0123456789012345678901234567890123456789 "$@" "$script" 2>/dev/null | grep -c '=true' || true; }
+push() { env PATH="$fake:$PATH" EVENT=push GH_REPO=o/r SHA=0123456789012345678901234567890123456789 "$@" "$script" 2>/dev/null | count_on || true; }
 [[ "$(push FAKE_PR_HEAD=abc)" == 0 ]] || { echo "ci-changes: a push of a passed pull request's exact tree must skip" >&2; status=1; }
 [[ "$(push FAKE_PR_HEAD=abc FAKE_RUN='completed failure')" == 5 ]] || { echo "ci-changes: a failed pull request run must not be reused" >&2; status=1; }
 [[ "$(push FAKE_PR_HEAD=abc FAKE_RUN='in_progress null')" == 5 ]] || { echo "ci-changes: an unfinished pull request run must not be reused" >&2; status=1; }
@@ -73,7 +74,7 @@ push() { env PATH="$fake:$PATH" EVENT=push GH_REPO=o/r SHA=012345678901234567890
 [[ "$(push FAKE_PR_HEAD= FAKE_QUEUE_RUN='completed failure')" == 5 ]] || { echo "ci-changes: a failed merge queue run must not be reused" >&2; status=1; }
 [[ "$(push FAKE_PR_HEAD= FAKE_QUEUE_RUN='in_progress null')" == 5 ]] || { echo "ci-changes: an unfinished merge queue run must not be reused" >&2; status=1; }
 # A merge queue entry reuses its pull request's CI only while main adds nothing to the head that passed.
-queue() { (cd "$repo" && env PATH="$fake:$PATH" EVENT=merge_group BASE=main GH_REPO=o/r SHA=queue FAKE_PR_HEAD="$(git rev-parse pr)" "$@" "$script" 2>/dev/null | grep -c '=true') || true; }
+queue() { (cd "$repo" && env PATH="$fake:$PATH" EVENT=merge_group BASE=main GH_REPO=o/r SHA=queue FAKE_PR_HEAD="$(git rev-parse pr)" "$@" "$script" 2>/dev/null | count_on) || true; }
 merge() { git -C "$repo" checkout -q --detach main && git -C "$repo" -c commit.gpgsign=false -c user.name=t -c user.email=t@t merge -q --no-ff -m merge pr; }
 git -C "$repo" branch -M main && git -C "$repo" checkout -q -b pr
 echo code > "$repo/crates-new.rs" && git -C "$repo" add . && commit d
