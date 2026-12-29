@@ -209,6 +209,7 @@ Linux, iOS and Android.
 - **One Library** for open tabs, history, bookmarks, Reading List and downloads, with notes per
   profile. On desktop, import history and bookmarks from Firefox, Chrome and other Chromium
   browsers, and cookies from Firefox everywhere and from Chromium browsers on macOS and Linux.
+  The Rune desktop preview also imports bookmarks from an HTML file and exports a profile's to one.
   History, notes, cookies, passwords and site data never sync.
 - **Password AutoFill** in macOS WebKit tabs. Turn it on in Settings › Protection to
   [import a Safari export](docs/local-passwords.md), choose a saved login at a field and

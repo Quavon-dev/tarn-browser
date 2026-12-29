@@ -113,6 +113,7 @@ per_window! { |core, row|
     drawn_at: std::cell::Cell<Option<Instant>> = std::cell::Cell::new(None);
     docks: std::cell::Cell<([bool; 2], Option<Instant>)> = Default::default();
     buttons: std::cell::Cell<f32> = Default::default();
+    marks_bar: std::cell::Cell<bool> = Default::default();
     drawn_size: std::cell::Cell<Option<[f32; 2]>> = Default::default();
     page_leaves: std::cell::Cell<Option<(TabKey, Option<Instant>)>> = Default::default();
     sheet_kind: std::cell::Cell<crate::themes::Sheet> = Default::default();
@@ -1299,16 +1300,17 @@ mod tests {
         use crate::{safety::with_its_blur, themes::Sheet};
         let mut s = fresh();
         s.sheet_kind.set(Sheet::System);
+        s.marks_bar.set(true);
         s.safety.card_view.replace(Some(rune::NativeView::new()));
         let second = open(&mut s, Start::New);
         enter(&mut s, Some(&second));
-        assert_eq!((s.drawn_size.get(), s.sheet_kind.get()), (None, Sheet::Solid));
+        assert_eq!((s.drawn_size.get(), s.sheet_kind.get(), s.marks_bar.get()), (None, Sheet::Solid, false));
         with_its_blur(&s, None);
         s.drawn_size.set(Some([900.0, 700.0]));
         s.sheet_kind.set(Sheet::Drawn);
         enter(&mut s, Some(MAIN));
         assert!(s.safety.card_view.borrow().is_some(), "the card here is still blurred");
-        assert!(s.drawn_size.get().is_none() && s.sheet_kind.get() == Sheet::System);
+        assert!(s.drawn_size.get().is_none() && s.sheet_kind.get() == Sheet::System && s.marks_bar.get());
     }
 
     #[test]

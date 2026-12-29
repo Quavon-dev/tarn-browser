@@ -15,7 +15,7 @@ use url::Url;
 
 use crate::import::{Refused, import_bookmarks};
 use crate::shield_card::{escape, thousands};
-use crate::sync::{FsDir, SyncDir};
+use crate::sync::fill_and_rename;
 use crate::{Core, WebsiteData};
 
 pub const EXTENSIONS: [&str; 2] = ["html", "htm"];
@@ -194,8 +194,9 @@ impl Tree {
             self.open = Some((Named::Folder, String::new()));
         } else if is(&["dl"]) {
             let title = self.waiting.take();
+            let fits = title.is_none() || self.has_room_below();
             // The file, its outer list and `MAX_DEPTH` folders.
-            if self.levels.len() < MAX_DEPTH + 2 {
+            if self.deeper == 0 && fits && self.levels.len() < MAX_DEPTH + 2 {
                 self.levels.push(Level { title, items: Vec::new() });
             } else {
                 self.skipped += usize::from(title.is_some());
@@ -234,9 +235,16 @@ impl Tree {
 
     /// A folder whose list never came is an empty one.
     fn close_waiting(&mut self) {
-        if let Some(title) = self.waiting.take() {
+        let Some(title) = self.waiting.take() else { return };
+        if self.has_room_below() {
             self.push(Bookmark::Folder { title, children: Vec::new() });
+        } else {
+            self.skipped += 1;
         }
+    }
+
+    fn has_room_below(&self) -> bool {
+        self.levels.iter().filter(|level| level.title.is_some()).count() < MAX_DEPTH
     }
 
     fn close_level(&mut self) {
@@ -332,10 +340,16 @@ pub fn html(bookmarks: &[store::Bookmark]) -> String {
 /// Writes a bookmark file whole, or leaves the one there as it was.
 pub fn write(path: &Path, html: &str) -> io::Result<()> {
     let path = path.canonicalize().unwrap_or_else(|_| path.to_owned());
-    let (Some(dir), Some(name)) = (path.parent(), path.file_name().and_then(|n| n.to_str())) else {
-        return Err(io::ErrorKind::InvalidInput.into());
-    };
-    match FsDir(dir.to_owned()).write_atomic(name, html.as_bytes()) {
+    let Some(dir) = path.parent() else { return Err(io::ErrorKind::InvalidInput.into()) };
+    let beside = (0..100).find_map(|n| {
+        let tmp = dir.join(format!(".tarn-export-{n}.tmp"));
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp) {
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => None,
+            file => Some(file.map(|file| (file, tmp))),
+        }
+    });
+    let beside = beside.unwrap_or_else(|| Err(io::ErrorKind::AlreadyExists.into()));
+    match beside.and_then(|(file, tmp)| fill_and_rename(file, &tmp, &path, html.as_bytes())) {
         // macOS may let Tarn write only the file picked, not one beside it.
         Err(e) if e.kind() == io::ErrorKind::PermissionDenied && !path.exists() => {
             let written = std::fs::OpenOptions::new().write(true).create_new(true).open(&path)?.write_all(html.as_bytes());
@@ -453,6 +467,13 @@ mod tests {
         assert_eq!(depth(&parsed.items), (MAX_DEPTH, vec![link("A", "https://a.test/")]), "what lay deeper is kept in the last folder");
         assert_eq!((parsed.skipped, parsed.items.last()), (9, Some(&link("B", "https://b.test/"))));
 
+        for outer in ["", "<DL>"] {
+            let empty = parse(format!("{outer}{}<H3>Empty</H3>", "<H3>F</H3><DL>".repeat(MAX_DEPTH)).as_bytes());
+            assert_eq!((depth(&empty.items).0, empty.skipped), (MAX_DEPTH, 1), "an empty folder counts as one, {outer:?}");
+            let one_more = parse(format!("{outer}{}<A HREF=https://a.test/>A</A>", "<H3>F</H3><DL>".repeat(MAX_DEPTH + 1)).as_bytes());
+            assert_eq!((depth(&one_more.items), one_more.skipped), ((MAX_DEPTH, vec![link("A", "https://a.test/")]), 1), "{outer:?}");
+        }
+
         let many = "<DT><A HREF=https://a.test/>A</A><DT><H3>F</H3>".repeat(MAX_ITEMS / 2 + 2);
         let parsed = parse(many.as_bytes());
         assert_eq!((parsed.items.len(), parsed.skipped), (MAX_ITEMS, 4), "folders count as links do");
@@ -536,6 +557,11 @@ mod tests {
         write(&path, "two").unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "two");
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1, "nothing is left beside it");
+        let theirs = [format!(".{EXPORT_NAME}.tmp"), ".tarn-export-0.tmp".into()].map(|name| dir.path().join(name));
+        theirs.iter().for_each(|path| std::fs::write(path, "theirs").unwrap());
+        write(&path, "two").unwrap();
+        assert!(theirs.iter().all(|path| std::fs::read_to_string(path).unwrap() == "theirs"), "a file beside it is not Tarn's to remove");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 3);
         #[cfg(unix)]
         {
             use std::os::unix::fs::{PermissionsExt, symlink};

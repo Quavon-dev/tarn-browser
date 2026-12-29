@@ -30,6 +30,10 @@ pub fn shows(s: &State) -> bool {
     BOOKMARKS_BAR.on(&s.core.disk) && s.mini.is_none() && !s.toolbar_hidden() && !s.bookmarks().is_empty()
 }
 
+pub fn key(id: Id) -> String {
+    format!("bar-mark-{id}")
+}
+
 fn inside(marks: &[Bookmark], folder: Option<Id>) -> impl Iterator<Item = &Bookmark> {
     marks.iter().filter(move |b| b.parent_id == folder)
 }
@@ -96,7 +100,7 @@ pub fn view(s: &State, dark: bool, first: bool, trail: f32) -> Option<El> {
 }
 
 fn item(s: &State, b: &Bookmark, p: &Palette) -> El {
-    let (id, words, key) = (b.id, name(b), format!("bar-mark-{}", b.id));
+    let (id, words, key) = (b.id, name(b), key(b.id));
     let lead = match &b.url {
         Some(url) => mark_icon(s, url, "globe", p),
         None => el().size(size::FAVICON, size::FAVICON).center().child(glyph("folder", 15.0, p.ink_muted)),
@@ -143,7 +147,7 @@ fn open(s: &mut State, url: &str, tx: &mut Tx) {
 fn show(s: &mut State, folder: Option<Id>, skip: usize, anchor: String, tx: &mut Tx) {
     let mut entries = entries(s, folder, skip, Some(&anchor));
     // The menu of a folder deeper down, in place of the one it was picked in.
-    if let Some(b) = s.bookmarks().iter().find(|b| Some(b.id) == folder && anchor != format!("bar-mark-{}", b.id)) {
+    if let Some(b) = s.bookmarks().iter().find(|b| Some(b.id) == folder && anchor != key(b.id)) {
         entries.insert(0, Entry::Header(name(b)));
     }
     let align = if anchor == MORE { Align::End } else { Align::Start };

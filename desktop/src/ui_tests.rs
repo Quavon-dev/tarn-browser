@@ -5929,6 +5929,26 @@ mod bookmarks_bar {
     }
 
     #[test]
+    fn a_search_in_the_library_leaves_the_order_of_the_bar_alone() {
+        let mut ids = Vec::new();
+        let mut rt = window(|s| {
+            ids = marks(s);
+            s.set_switch(BOOKMARKS_BAR, true);
+            s.show_shelf(crate::library::Shelf::History);
+            s.library.query = rune::TextEdit::new("Page");
+        });
+        for (anchor, moves) in [(crate::marks_bar::key(ids[2]), true), (BAR.to_owned(), false)] {
+            let place = |s: &State| s.bookmarks().iter().position(|b| b.id == ids[2]);
+            let before = place(&rt.state);
+            rt.update(|s, tx| crate::menus::more::bookmark(s, ids[2], anchor.clone(), tx));
+            settle(&mut rt);
+            rt.click("item-5");
+            settle(&mut rt);
+            assert_eq!(place(&rt.state) != before, moves, "{anchor}");
+        }
+    }
+
+    #[test]
     fn the_keyboard_goes_along_it_by_the_arrows() {
         let mut ids = Vec::new();
         let mut rt = window(|s| {

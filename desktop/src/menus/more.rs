@@ -72,7 +72,8 @@ pub fn clear_history(s: &mut State, anchor: &str, tx: &mut Tx) {
 pub fn bookmark(s: &mut State, id: store::Id, anchor: String, tx: &mut Tx) {
     let marks = s.bookmarks();
     let Some(mark) = marks.iter().find(|b| b.id == id).cloned() else { return };
-    let ordered = s.library.shelf.is_none() || s.library.query.text.trim().is_empty();
+    let in_bar = anchor == crate::marks_bar::key(id);
+    let ordered = in_bar || s.library.shelf.is_none() || s.library.query.text.trim().is_empty();
     let step = |up| ordered && browser_core::bookmarks::step_among_alike(&marks, id, up).is_some();
     let mut entries = Vec::new();
     if mark.url.is_some() {

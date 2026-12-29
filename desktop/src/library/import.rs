@@ -25,6 +25,8 @@ const TIMEOUT: Duration = Duration::from_secs(120);
 /// How often the reading thread and the engine are asked whether they are done.
 const ANSWER_CHECK: Duration = Duration::from_millis(50);
 
+const NO_FILE_DIALOG: &str = "Your system offers no file dialog, so bookmarks cannot go to or come from a file.";
+
 const REFUSED_SINCE: &str = "Nothing was imported: this profile can no longer take imported data.";
 
 #[derive(Default)]
@@ -136,10 +138,10 @@ impl State {
         }
         let Some(profile) = self.saved_profile() else { return };
         let filters = vec![("Bookmarks".to_owned(), bookmark_html::EXTENSIONS.map(str::to_owned).into())];
-        tx.open_file(FileDialogOptions { title: "Import Bookmarks".into(), filters, ..Default::default() }, move |s: &mut State, picked, _| {
-            if let Ok(Some(path)) = picked {
-                s.read_bookmark_file(profile, path);
-            }
+        tx.open_file(FileDialogOptions { title: "Import Bookmarks".into(), filters, ..Default::default() }, move |s: &mut State, picked, _| match picked {
+            Ok(Some(path)) => s.read_bookmark_file(profile, path),
+            Ok(None) => {}
+            Err(_) => s.show_toast(NO_FILE_DIALOG),
         });
     }
 
@@ -183,7 +185,11 @@ impl State {
         }
         let options = FileDialogOptions { title: "Export Bookmarks".into(), file_name: Some(bookmark_html::EXPORT_NAME.into()), ..Default::default() };
         tx.save_file(options, move |s: &mut State, picked, _| {
-            let Ok(Some(path)) = picked else { return };
+            let path = match picked {
+                Ok(Some(path)) => path,
+                Ok(None) => return,
+                Err(_) => return s.show_toast(NO_FILE_DIALOG),
+            };
             match bookmark_html::write(&path, &bookmark_html::html(&marks)) {
                 Ok(()) => s.offer("Bookmarks exported", "Show", move |_, _| crate::native::reveal_in_finder(&path)),
                 Err(e) => s.show_toast(format!("The bookmarks could not be saved: {e}")),

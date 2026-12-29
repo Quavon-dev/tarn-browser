@@ -113,7 +113,6 @@ impl SyncDir for FsDir {
     }
 
     fn write_atomic(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
-        use std::io::Write;
         let tmp = self.0.join(format!(".{name}.tmp"));
         // Whoever shares the folder could plant a link here: remove the entry, then create it
         // exclusively, which never follows a link.
@@ -121,15 +120,21 @@ impl SyncDir for FsDir {
             Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
             _ => {}
         }
-        let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;
-        let written = file.write_all(bytes).and_then(|()| file.sync_all());
-        drop(file);
-        let written = written.and_then(|()| std::fs::rename(&tmp, self.0.join(name)));
-        if written.is_err() {
-            std::fs::remove_file(&tmp).ok();
-        }
-        written
+        let file = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;
+        fill_and_rename(file, &tmp, &self.0.join(name), bytes)
     }
+}
+
+/// Writes `file`, just created at `tmp`, and moves it to `to`; `tmp` is gone either way.
+pub(crate) fn fill_and_rename(mut file: std::fs::File, tmp: &Path, to: &Path, bytes: &[u8]) -> io::Result<()> {
+    use std::io::Write;
+    let written = file.write_all(bytes).and_then(|()| file.sync_all());
+    drop(file);
+    let written = written.and_then(|()| std::fs::rename(tmp, to));
+    if written.is_err() {
+        std::fs::remove_file(tmp).ok();
+    }
+    written
 }
 
 #[derive(Debug)]

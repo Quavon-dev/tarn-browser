@@ -8,7 +8,7 @@ use import::{Bookmark, MAX_DEPTH, MAX_ITEMS, web_url};
 use libfuzzer_sys::fuzz_target;
 
 fn check(items: &[Bookmark], depth: usize) -> usize {
-    assert!(depth <= MAX_DEPTH || items.iter().all(|i| matches!(i, Bookmark::Url { .. })));
+    assert!(depth <= MAX_DEPTH);
     items
         .iter()
         .map(|item| match item {
