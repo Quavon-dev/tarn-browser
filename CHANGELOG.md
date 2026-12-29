@@ -463,6 +463,8 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
+- On macOS (WebKit tabs) and Linux, Block YouTube ads no longer hides YouTube's playback warning, which
+  left the page dimmed with nothing to click.
 - On Windows the installer asks you to quit Tarn while it still runs, and changes nothing. Before, it could
   remove most of the program and then stop. Uninstalling also removes Tarn's empty file type entry. An
   update no longer stops because an AI agent is still connected to Tarn.
