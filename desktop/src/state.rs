@@ -2977,6 +2977,7 @@ pub mod tests {
         let mac = cfg!(target_os = "macos");
         let mut s = State::open(&dir);
         assert_eq!(s.default_engine(), if crate::native::WEBKIT { WebEngine::WebKit } else { WebEngine::Chromium });
+        s.core.chromium_staleness.set(browser_core::staleness::Staleness::Current);
         s.set_default_engine(WebEngine::Chromium);
         assert_eq!(s.default_engine() == WebEngine::Chromium, !mac, "on the Mac the notice about Google comes first");
         assert_eq!(s.engine_ask.is_some(), mac);

@@ -1,4 +1,6 @@
 name: CI
+# scripts/ci-changes.sh reuses only the result of a pull request into main, whose run starts with "[main] ".
+run-name: ${{ github.event_name == 'pull_request' && format('[{0}] {1}', github.base_ref, github.event.pull_request.title) || '' }}
 
 on:
   push:
