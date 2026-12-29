@@ -4,6 +4,7 @@
 # Builds the Linux app this build ships, linux/ or desktop/ (TARN_APPS, else scripts/shipped-apps.sh), as `tarn`
 # into the release folder of CARGO_TARGET_DIR, beside its licence list and tarn-cli-bridge (not with --no-bridge).
 set -eu
+case ${CARGO_TARGET_DIR:-/} in /*) ;; *) export CARGO_TARGET_DIR="$PWD/$CARGO_TARGET_DIR" ;; esac
 cd "$(dirname "$0")/../.."
 target=${CARGO_TARGET_DIR:-linux/target}
 apps=${TARN_APPS:-$(scripts/shipped-apps.sh)}
