@@ -75080,7 +75080,7 @@ Portions of ICU4X may have been adapted from ICU4C and/or ICU4J.
 ICU 1.8.1 to ICU 57.1 © 1995-2016 International Business Machines Corporation and others.
 
 =====
-zbus 5.19.1
+zbus 5.19.2
 Licence: MIT
 Source: https://github.com/z-galaxy/zbus/
 
@@ -75112,7 +75112,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 =====
-zbus_macros 5.19.1
+zbus_macros 5.19.2
 Licence: MIT
 Source: https://github.com/z-galaxy/zbus/
 
@@ -76804,7 +76804,7 @@ freely, subject to the following restrictions:
 3. This notice may not be removed or altered from any source distribution.
 
 =====
-zvariant 5.15.1
+zvariant 5.15.2
 Licence: MIT
 Source: https://github.com/z-galaxy/zbus/
 
@@ -76868,7 +76868,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 =====
-zvariant_utils 4.2.0
+zvariant_utils 4.2.1
 Licence: MIT
 Source: https://github.com/z-galaxy/zbus/
 
