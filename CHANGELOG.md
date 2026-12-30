@@ -878,6 +878,9 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Security
 
+- Linux: the libraries Tarn uses to talk to the desktop over D-Bus, zbus 5.19.2 and zvariant 5.15.2, fix
+  two flaws through which a crafted message could cut Tarn off from D-Bus, use up its memory or make
+  it crash (RUSTSEC-2026-0740, RUSTSEC-2026-0741).
 - macOS, Windows: Chromium tabs no longer send Google the address, name and hash of files you
   download or a description of the form fields on a page, and no longer ask Google whether you are
   online when a page fails to load. Google already refused the first two, as Tarn has no Google API
