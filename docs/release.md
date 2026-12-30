@@ -722,7 +722,7 @@ Applied by hand in the repository and organisation settings; no workflow changes
       and pass an environment's branch rule.
 - [ ] `scripts/check-workflows.sh` passes; it runs in the `check` job and fails when a workflow
       that outside accounts can start (pull requests, issues, comments) runs on anything but
-      `ubuntu-24.04`, `macos-15` or `windows-2025`, so a self-hosted label such as `ubuntu-fast` is refused too.
+      `ubuntu-24.04`, `macos-15`, `macos-26` or `windows-2025`, so a self-hosted label such as `ubuntu-fast` is refused too.
 
 - [ ] `ios-store`, `android-store` and `android-release` environments: only `main` may deploy and no reviewer is
       required (AGENTS.md, store environments without approval), so nightly uploads run on their
