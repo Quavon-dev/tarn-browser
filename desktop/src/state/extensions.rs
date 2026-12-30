@@ -2128,7 +2128,7 @@ impl State {
         }
         let options = rune::FileDialogOptions { title: "Install Extension".into(), allow_directories: true, ..Default::default() };
         let chosen = |s: &mut State, picked: rune::FileDialogResult, _: &mut Tx| {
-            let Ok(Some(path)) = picked else { return };
+            let Some(path) = s.picked_file(picked) else { return };
             if path.is_dir() || browser_core::ext_package::is_package_file(&path) {
                 s.install_extension(Install::File(path), None);
             } else {

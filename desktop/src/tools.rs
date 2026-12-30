@@ -13,7 +13,7 @@ use browser_core::tabs::TabKey;
 use engine::page_scripts::PipMode;
 use engine::reader::{Form, Page as Article};
 use engine::view_policy::SnapshotArea;
-use rune::{Color, Cursor, Drag, El, FileDialogError, FileDialogOptions, Phase, Pixels, Tx, el};
+use rune::{Color, Cursor, Drag, El, FileDialogError, FileDialogOptions, FileDialogResult, Phase, Pixels, Tx, el};
 use store::Id;
 use url::Url;
 
@@ -346,9 +346,17 @@ impl State {
         }
     }
 
+    /// The file or folder the user picked; says so where the system's dialog is missing or fails.
+    pub fn picked_file(&mut self, picked: FileDialogResult) -> Option<PathBuf> {
+        picked.unwrap_or_else(|_| {
+            self.show_toast("Your system's file dialog is missing or did not work, so nothing was chosen.");
+            None
+        })
+    }
+
     pub fn open_file(&mut self, tx: &mut Tx) {
         tx.open_file(FileDialogOptions { title: "Open File".into(), ..Default::default() }, |s: &mut State, picked, _| {
-            if let Ok(Some(path)) = picked {
+            if let Some(path) = s.picked_file(picked) {
                 s.show_file(&path);
             }
         });

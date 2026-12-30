@@ -5200,6 +5200,15 @@ fn a_file_field_opens_one_dialog_and_gets_only_what_the_user_picked() {
 }
 
 #[test]
+fn a_file_dialog_that_cannot_ask_says_so_and_a_cancel_says_nothing() {
+    let mut rt = window(|_| ());
+    let mut pick = |picked| (rt.state.picked_file(picked), rt.state.toast.take().is_some());
+    assert_eq!(pick(Ok(Some("/tmp/a".into()))), (Some("/tmp/a".into()), false));
+    assert_eq!(pick(Ok(None)), (None, false));
+    assert_eq!(pick(Err(rune::FileDialogError("no portal".into()))), (None, true));
+}
+
+#[test]
 fn a_button_rested_on_says_what_it_does_until_a_key_or_a_security_question() {
     fn rest(rt: &mut Runtime<State>, key: &str) -> Option<String> {
         rt.pointer_move(640.0, 500.0);
