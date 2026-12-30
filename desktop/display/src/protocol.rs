@@ -270,9 +270,10 @@ dispatch!(wl_seat::WlSeat, (), |core, _r, request, _d, init| match request {
 dispatch!(wl_pointer::WlPointer, (), |_core, _r, _request, _d, _init| {}, gone | core, r, _ | core.pointers.retain(|p| p != r));
 dispatch!(wl_keyboard::WlKeyboard, (), |_core, _r, _request, _d, _init| {}, gone | core, r, _ | core.keyboards.retain(|k| k != r));
 
-dispatch!(xdg_wm_base::XdgWmBase, (), |core, _r, request, _d, init| match request {
+dispatch!(xdg_wm_base::XdgWmBase, (), |core, r, request, _d, init| match request {
     xdg_wm_base::Request::CreatePositioner { id } => drop(init.init(id, Mutex::default())),
     xdg_wm_base::Request::GetXdgSurface { id, surface } => {
+        core.shell = Some(r.clone());
         let xdg = init.init(id, surface.id());
         if let Some(s) = core.surfs.get_mut(&surface.id()) {
             s.xdg = Some(xdg);
@@ -280,6 +281,7 @@ dispatch!(xdg_wm_base::XdgWmBase, (), |core, _r, request, _d, init| match reques
             s.geometry = None;
         }
     }
+    xdg_wm_base::Request::Pong { serial } => core.answered(serial),
     _ => {}
 });
 
@@ -390,7 +392,7 @@ dispatch!(
 
 dispatch!(tim::ZwpTextInputManagerV3, (), |core, _r, request, _d, init| if let tim::Request::GetTextInput { id, .. } = request {
     let res = init.init(id, ());
-    if let Some(s) = core.keys.as_ref().and_then(|k| core.surfs.get(k)) {
+    if let Some(s) = core.field() {
         res.enter(&s.res);
     }
     core.inputs.push(Input { res, serial: 0, on: false, caret: [0; 4] });
@@ -400,7 +402,7 @@ dispatch!(
     ti::ZwpTextInputV3,
     (),
     |core, r, request, _d, _init| {
-        let field = core.keys.as_ref().and_then(|k| core.surfs.get(k)).map(|s| (s.page.clone(), s.at));
+        let field = core.field().map(|s| (s.page.clone(), s.at));
         let Some(input) = core.inputs.iter_mut().find(|i| i.res == *r) else { return };
         match request {
             ti::Request::Enable => input.on = field.is_some(),

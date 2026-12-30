@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use wayland_protocols::wp::fractional_scale::v1::server::wp_fractional_scale_v1::WpFractionalScaleV1;
 use wayland_protocols::wp::text_input::zv3::server::zwp_text_input_v3::ZwpTextInputV3;
-use wayland_protocols::xdg::shell::server::{xdg_popup::XdgPopup, xdg_surface::XdgSurface, xdg_toplevel};
+use wayland_protocols::xdg::shell::server::{xdg_popup::XdgPopup, xdg_surface::XdgSurface, xdg_toplevel, xdg_wm_base::XdgWmBase};
 use wayland_server::backend::{ClientData, ClientId, DisconnectReason, ObjectId};
 use wayland_server::protocol::{
     wl_buffer::WlBuffer, wl_callback::WlCallback, wl_data_device::WlDataDevice, wl_data_offer::WlDataOffer, wl_data_source::WlDataSource, wl_keyboard,
@@ -213,6 +213,10 @@ pub struct Core {
     eaten: bool,
     focus: Option<String>,
     pub keys: Option<ObjectId>,
+    pub shell: Option<XdgWmBase>,
+    /// The ping GTK has yet to answer since the keyboard moved. Until then what it says about text is
+    /// still about the page before.
+    pub moving: Option<u32>,
     offer: Option<(Vec<String>, Read)>,
     source: Option<WlDataSource>,
     copies: Arc<AtomicU64>,
@@ -256,6 +260,8 @@ impl Server {
             eaten: false,
             focus: None,
             keys: None,
+            shell: None,
+            moving: None,
             offer: None,
             source: None,
             copies: Arc::default(),
@@ -599,7 +605,9 @@ impl Core {
         }
         let serial = self.next();
         if let Some(s) = self.keys.take().and_then(|id| self.surfs.get(&id)) {
-            self.inputs.iter().for_each(|i| i.res.leave(&s.res));
+            if self.moving.take().is_none() {
+                self.inputs.iter().for_each(|i| i.res.leave(&s.res));
+            }
             self.keyboards.iter().for_each(|k| k.leave(serial, &s.res));
         }
         self.inputs.iter_mut().for_each(|i| i.on = false);
@@ -609,9 +617,24 @@ impl Core {
                 k.enter(serial, &s.res, Vec::new());
                 k.modifiers(serial, self.mods, 0, 0, 0);
             }
-            self.inputs.iter().for_each(|i| i.res.enter(&s.res));
+            self.moving = Some(serial);
+            self.shell.iter().for_each(|shell| shell.ping(serial));
         }
         self.keys = to;
+    }
+
+    /// Text goes to the page with the keyboard once GTK has left the one before.
+    pub fn answered(&mut self, ping: u32) {
+        if self.moving.take_if(|p| *p == ping).is_some()
+            && let Some(s) = self.keys.as_ref().and_then(|id| self.surfs.get(id))
+        {
+            self.inputs.iter().for_each(|i| i.res.enter(&s.res));
+        }
+    }
+
+    /// The page text goes to.
+    pub fn field(&self) -> Option<&Surf> {
+        self.keys.as_ref().filter(|_| self.moving.is_none()).and_then(|id| self.surfs.get(id))
     }
 
     pub fn configure(&mut self, id: &ObjectId) {
