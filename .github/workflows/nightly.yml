@@ -124,13 +124,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           VERSION: ${{ needs.find.outputs.version }}
-          ATTEMPT: ${{ github.run_attempt }}
         run: |
           set -euo pipefail
-          if [[ "$ATTEMPT" != 1 ]]; then
-            echo "::notice::a re-run publishes the nightly but leaves the store upload to the next nightly"
-            exit 0
-          fi
           published="$(gh release download nightly --repo "$GH_REPO" --pattern windows-update.json --output - | jq -er .version)"
           if [[ "$published" != "$VERSION" ]]; then
             [[ "$published" =~ ^[0-9]+(\.[0-9]+){3}$ ]] || published="an unexpected version"
