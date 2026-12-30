@@ -15,9 +15,10 @@ expect() {
 }
 
 expect pass trusted $'on:\n  push:\n    branches: [main]\n  schedule:\n    - cron: "1 * * * *"\njobs:\n  a:\n    runs-on: [self-hosted, Linux]'
-expect pass hosted $'on: [pull_request, issues]\njobs:\n  a:\n    runs-on: ubuntu-24.04\n  b:\n    runs-on: macos-15\n  c:\n    runs-on: windows-2025'
+expect pass hosted $'on: [pull_request, issues]\njobs:\n  a:\n    runs-on: ubuntu-24.04\n  b:\n    runs-on: macos-15\n  c:\n    runs-on: macos-26\n  d:\n    runs-on: windows-2025'
 expect fail lookalike $'on: [pull_request]\njobs:\n  a:\n    runs-on: ubuntu-fast'
 expect fail lookalike_version $'on: [pull_request]\njobs:\n  a:\n    runs-on: macos-15-arm64-private'
+expect fail unknown_version $'on: [pull_request]\njobs:\n  a:\n    runs-on: macos-126'
 expect fail labels $'on:\n  pull_request:\njobs:\n  a:\n    runs-on: [self-hosted, Linux]'
 expect fail string $'on: issue_comment\njobs:\n  a:\n    runs-on: self-hosted'
 expect fail expression $'on: [pull_request_target, schedule]\njobs:\n  a:\n    runs-on: ${{ github.event_name == \'schedule\' && \'self-hosted\' || \'ubuntu-24.04\' }}'

@@ -27,6 +27,6 @@ reviews:
     - path: "crates/{import,sync,ai,cli-bridge}/**"
       instructions: "Trust boundaries (imports, sync, AI, CLI bridge). Validate untrusted input where it enters, keep size limits, no custom cryptography, no new connections."
     - path: ".github/workflows/**"
-      instructions: "Every action pinned by full commit SHA with a version comment; minimal `permissions`; `persist-credentials: false`; no `${{ }}` of untrusted input inside `run:`; jobs on pull_request or other untrusted events run only on ubuntu-24.04, macos-15 or windows-2025 and enter no environment (scripts/check-workflows.sh); containers pinned by digest; downloads verified by checksum."
+      instructions: "Every action pinned by full commit SHA with a version comment; minimal `permissions`; `persist-credentials: false`; no `${{ }}` of untrusted input inside `run:`; jobs on pull_request or other untrusted events run only on ubuntu-24.04, macos-15, macos-26 or windows-2025 and enter no environment (scripts/check-workflows.sh); containers pinned by digest; downloads verified by checksum."
     - path: "linux/packaging/**"
       instructions: "Packaging and repository signing. Container images pinned by digest, downloads checksummed, no change to signing keys or repository trust."
