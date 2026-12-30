@@ -23,7 +23,7 @@ for workflow in "$@"; do
     elif [[ "$uses" != - ]]; then
       echo "$workflow: job $job calls $uses on ${untrusted//$'\n'/ }" >&2
       status=1
-    elif ! [[ "$runner" =~ ^\"(ubuntu-24\.04|macos-15|windows-2025)\"$ ]]; then
+    elif ! [[ "$runner" =~ ^\"(ubuntu-24\.04|macos-(15|26)|windows-2025)\"$ ]]; then
       echo "$workflow: job $job runs on $runner on ${untrusted//$'\n'/ }; only GitHub-hosted images are allowed" >&2
       status=1
     fi
