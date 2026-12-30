@@ -939,6 +939,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           COMMIT: ${{ inputs.commit }}
+          VERSION: ${{ inputs.version }}
           EVENT: ${{ github.event_name }}
           TESTFLIGHT_URL: ${{ vars.TESTFLIGHT_NIGHTLY_URL }}
           PLAY_URL: ${{ vars.PLAY_TESTING_URL }}
@@ -1032,6 +1033,16 @@ jobs:
                 fi
               done <<<"$listed"
               listed="$(assets)"
+            fi
+            # A restarted run keeps its version, so it may be older than the nightly published since.
+            feed="$(id_of windows-update.json)"
+            if [[ -n "$feed" ]]; then
+              live="$(gh api -H "Accept: application/octet-stream" "repos/$GH_REPO/releases/assets/$feed" | jq -er .version)"
+              [[ "$live" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.([1-9][0-9]*)$ ]] || { echo "the published nightly names no X.Y.Z.RUN version" >&2; exit 1; }
+              if ((BASH_REMATCH[1] > ${VERSION##*.})); then
+                echo "::warning::nightly $live is newer than $VERSION and stays published"
+                skip
+              fi
             fi
             while read -r id name; do
               [[ "$name" != staged.* && "$name" != swap-done ]] || drop "$id"

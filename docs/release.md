@@ -450,7 +450,8 @@ need no reviewer's approval, so nightly store uploads run on their own after eac
 release's store upload starts once the approved release is published. `nightly.yml` refuses a
 full re-run, because the run number is the nightly's build number and a re-run could pair it with a
 newer `main`; a re-run of only its failed jobs keeps the commit and version `find` chose, so it
-publishes the nightly and starts its store upload, unless a newer nightly has been published since.
+publishes the nightly and starts its store upload; when a newer nightly has been published since,
+that one stays and nothing is uploaded.
 Do not re-run a `mobile-store` job that succeeded: it would start a second upload of the same build
 number, which the stores refuse. When its `find` job failed, start the workflow again. `find` builds
 the commit its run started from, as the attestation names that one. A scheduled run skips a commit
