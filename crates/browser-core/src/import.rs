@@ -227,33 +227,53 @@ pub fn import_bookmarks(store: &Store, profile_id: Id, browser: &str, parsed: &P
     }
     store
         .batch(|s| {
-            let mut existing = s.bookmarks(profile_id)?;
-            let root = folder(s, profile_id, &mut existing, None, &title)?;
+            let mut existing = Existing::of(s, profile_id)?;
+            let root = existing.folder(s, profile_id, None, &title)?;
             add(s, profile_id, &mut existing, root, &parsed.items, &mut out)
         })
         .map_err(store_error)?;
     Ok(out)
 }
 
-/// Each existing folder is reused once, so same-named siblings keep matching their own folder.
-fn folder(s: &Store, profile_id: Id, existing: &mut Vec<store::Bookmark>, parent: Option<Id>, title: &str) -> Result<Id, store::Error> {
-    let title = clean_title(title);
-    match existing.iter().position(|b| b.parent_id == parent && b.url.is_none() && clean_title(&b.title) == title) {
-        Some(ix) => Ok(existing.remove(ix).id),
-        None => Ok(s.add_bookmark(profile_id, parent, None, &title, now())?.id),
+/// The bookmarks the profile had before the import.
+struct Existing {
+    /// Each folder is reused once, so same-named siblings keep matching their own folder.
+    folders: HashMap<(Option<Id>, String), Vec<Id>>,
+    pages: HashSet<(Id, String)>,
+}
+
+impl Existing {
+    fn of(s: &Store, profile_id: Id) -> Result<Self, store::Error> {
+        let mut existing = Existing { folders: HashMap::new(), pages: HashSet::new() };
+        for b in s.bookmarks(profile_id)?.into_iter().rev() {
+            match (b.url, b.parent_id) {
+                (None, parent) => existing.folders.entry((parent, clean_title(&b.title))).or_default().push(b.id),
+                (Some(url), Some(parent)) => drop(existing.pages.insert((parent, url))),
+                (Some(_), None) => {}
+            }
+        }
+        Ok(existing)
+    }
+
+    fn folder(&mut self, s: &Store, profile_id: Id, parent: Option<Id>, title: &str) -> Result<Id, store::Error> {
+        let key = (parent, clean_title(title));
+        match self.folders.get_mut(&key).and_then(Vec::pop) {
+            Some(id) => Ok(id),
+            None => Ok(s.add_bookmark(profile_id, parent, None, &key.1, now())?.id),
+        }
     }
 }
 
-fn add(s: &Store, profile_id: Id, existing: &mut Vec<store::Bookmark>, parent: Id, nodes: &[Bookmark], out: &mut Outcome) -> Result<(), store::Error> {
+fn add(s: &Store, profile_id: Id, existing: &mut Existing, parent: Id, nodes: &[Bookmark], out: &mut Outcome) -> Result<(), store::Error> {
     for node in nodes {
         match node {
-            Bookmark::Url { url, .. } if existing.iter().any(|b| b.parent_id == Some(parent) && b.url.as_deref() == Some(url)) => out.skipped += 1,
+            Bookmark::Url { url, .. } if existing.pages.contains(&(parent, url.clone())) => out.skipped += 1,
             Bookmark::Url { title, url } => {
                 s.add_bookmark(profile_id, Some(parent), Some(url), &clean_title(title), now())?;
                 out.imported += 1;
             }
             Bookmark::Folder { title, children } => {
-                let id = folder(s, profile_id, existing, Some(parent), title)?;
+                let id = existing.folder(s, profile_id, Some(parent), title)?;
                 add(s, profile_id, existing, id, children, out)?;
             }
         }

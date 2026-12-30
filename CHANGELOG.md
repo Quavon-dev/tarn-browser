@@ -68,6 +68,12 @@ All notable changes to Tarn are documented in this file. The format is based on
 - In the Rune desktop preview the reader looks like a page of a book, with how long the article takes
   to read, and a page's source shows its tags, attributes and values in colour. The buttons of both
   float over the page.
+- The Rune desktop preview imports bookmarks from an HTML file, as every browser saves one, and exports all
+  bookmarks of a profile to one. Both are in the Bookmarks menu, the command palette and on the Bookmarks
+  page. What comes in goes into a folder of its own, "Imported from Bookmark File".
+- The Rune desktop preview has a bookmarks bar above the page, off until you turn it on in
+  Settings › Appearance, the View menu, the command palette or with ⇧⌘B (Ctrl+Shift+B). Folders open as
+  menus with Open All in New Tabs, and what does not fit is in a menu at the bar's end.
 - The first launch of the Rune desktop preview is the one Tarn's other desktop apps have: an intro and
   five scenes over the whole window, and "Set up every detail" goes through twelve steps beside a live
   preview.
@@ -457,6 +463,8 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
+- On macOS (WebKit tabs) and Linux, Block YouTube ads no longer hides YouTube's playback warning, which
+  left the page dimmed with nothing to click.
 - On Windows the installer asks you to quit Tarn while it still runs, and changes nothing. Before, it could
   remove most of the program and then stop. Uninstalling also removes Tarn's empty file type entry. An
   update no longer stops because an AI agent is still connected to Tarn.

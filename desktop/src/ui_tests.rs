@@ -2057,12 +2057,36 @@ fn the_import_card_offers_each_browser_profile_and_what_comes_with_it() {
             rt.update(move |s, _| s.library.import.pretend(runs));
             settle(&mut rt);
             assert_eq!((focused(&mut rt), rt.find("import-all").is_none()), (Some("source-2".into()), runs), "the keyboard waits at the browser");
+            assert_eq!(rt.find("import-file").is_none(), runs);
         }
         rt.update(|s, _| s.private_space());
         rt.update(|s, _| s.show_shelf(Shelf::Import));
         rt.update(move |s, _| s.library.import.sources = vec![source(import::Browser::Firefox, "work")]);
         settle(&mut rt);
-        assert!(rt.find("import-note").is_some() && rt.find("import-all").is_none() && rt.find("source-0").is_none(), "refused with its reason");
+        assert!(
+            rt.find("import-note").is_some() && rt.find("import-all").is_none() && rt.find("import-file").is_none() && rt.find("source-0").is_none(),
+            "refused with its reason"
+        );
+    }
+}
+
+#[test]
+fn the_bookmarks_page_offers_files_outside_a_private_space() {
+    use crate::library::Shelf;
+    for size in [(1280.0, 800.0), (720.0, 480.0)] {
+        let mut rt = window_of(size, |s| s.show_shelf(Shelf::Bookmarks));
+        rt.click("marks-more");
+        settle(&mut rt);
+        let shown = rt.elements();
+        for name in ["Import Bookmarks from File…", "Export Bookmarks…"] {
+            assert!(shown.iter().any(|e| e.text.as_deref() == Some(name)), "{name} {size:?}");
+        }
+        rt.update(|s, _| s.private_space());
+        rt.update(|s, _| s.show_shelf(Shelf::Bookmarks));
+        settle(&mut rt);
+        assert!(rt.find("new-mark-folder").is_some() && rt.find("marks-more").is_none());
+        let known = rt.state.palette_state();
+        assert!([crate::keys::Command::ImportBookmarks, crate::keys::Command::ExportBookmarks].iter().all(|c| !rt.state.runs(*c, &known)));
     }
 }
 
@@ -5692,4 +5716,254 @@ fn a_question_about_servers_keeps_tarns_own_colours_under_every_theme() {
         rt.elements().into_iter().map(|e| (e.fill, e.text_color)).collect::<Vec<_>>()
     };
     assert_eq!(drawn(CSS), drawn(""));
+}
+
+mod bookmarks_bar {
+    use super::*;
+    use browser_core::prefs::{BOOKMARKS_BAR, HIDE_TOOLBAR, SIDEBAR_TOOLBAR, ToolbarDesign};
+
+    const BAR: &str = "bookmarks-bar";
+
+    fn marks(s: &State) -> Vec<store::Id> {
+        let profile = s.model.profile().unwrap().1;
+        let add = |parent, url: Option<&str>, title: &str| s.core.disk.add_bookmark(profile, parent, url, title, 0).unwrap().id;
+        let folder = add(None, None, "Reading");
+        let deeper = add(Some(folder), None, "Later");
+        add(Some(deeper), Some("https://deep.test/"), "Deep");
+        add(Some(folder), Some("https://inside.test/"), "Inside");
+        let pages = (0..30).map(|n| add(None, Some(&format!("https://p{n}.test/")), &format!("Page {n}")));
+        std::iter::once(folder).chain(pages).collect()
+    }
+
+    fn shown(rt: &Runtime<State>) -> bool {
+        rt.find(BAR).is_some()
+    }
+
+    #[test]
+    fn it_is_off_at_first_and_takes_no_room_without_bookmarks() {
+        let mut rt = window(|s| s.set_toolbar(ToolbarDesign::Classic));
+        let top = |rt: &Runtime<State>| rt.presented("page-area").unwrap().0[1];
+        let before = top(&rt);
+        rt.update(|s, tx| crate::views::run_command(s, crate::keys::Command::BookmarksBar, tx));
+        settle(&mut rt);
+        assert!(BOOKMARKS_BAR.on(&rt.state.core.disk) && !shown(&rt) && top(&rt) == before);
+        marks(&rt.state);
+        settle(&mut rt);
+        assert!(shown(&rt) && top(&rt) > before);
+        rt.update(|s, tx| crate::views::run_command(s, crate::keys::Command::BookmarksBar, tx));
+        settle(&mut rt);
+        assert!(!shown(&rt) && top(&rt) == before);
+        rt.state.set_switch(BOOKMARKS_BAR, true);
+        rt.update(|s, _| s.private_space());
+        settle(&mut rt);
+        assert!(!shown(&rt), "a private space has its own bookmarks, as in the sidebar");
+    }
+
+    #[test]
+    fn it_stays_between_the_address_and_the_page_in_every_layout() {
+        type Set = fn(&mut State);
+        let layouts: [(&str, Set); 4] = [
+            ("above", |s| s.set_toolbar(ToolbarDesign::Classic)),
+            ("in the sidebar", |s| s.set_switch(SIDEBAR_TOOLBAR, true)),
+            ("tabs on top", |s| s.set_layout(Layout::TopTabs)),
+            ("no sidebar", |s| s.sidebar = false),
+        ];
+        for size in [(1280.0, 800.0), (640.0, 480.0)] {
+            for (name, set) in layouts {
+                let mut rt = window_of(size, |s| {
+                    set(s);
+                    marks(s);
+                    s.set_switch(BOOKMARKS_BAR, true);
+                });
+                let [x, y, w, h] = rt.presented(BAR).unwrap().0;
+                let field = rt.presented("field").unwrap().0;
+                let page = rt.presented("page-area").unwrap().0;
+                assert!(y >= field[1] + field[3] || x >= field[0] + field[2], "{name} {size:?}");
+                assert!(y + h <= page[1] && x >= page[0] && x + w <= size.0, "{name} {size:?}");
+                let more = rt.presented("bookmarks-bar-more").unwrap().0;
+                let last = rt
+                    .elements()
+                    .iter()
+                    .filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with("bar-mark-")))
+                    .map(|e| e.rect[0] + e.rect[2])
+                    .fold(0.0, f32::max);
+                assert!(last <= more[0] && more[0] + more[2] <= x + w, "{name} {size:?}: {last} {more:?}");
+                rt.click("bookmarks-bar-more");
+                settle(&mut rt);
+                assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("Page 29")), "{name} {size:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn alone_at_the_top_it_shares_the_line_with_the_windows_own_buttons() {
+        const BUTTONS: f32 = 3.0 * rune::Titlebar::CAPTION_BUTTON_WIDTH;
+        for size in [(1280.0, 800.0), (640.0, 480.0)] {
+            let mut s = crate::state::tests::fresh();
+            s.demo_sidebar();
+            marks(&s);
+            s.set_switch(SIDEBAR_TOOLBAR, true);
+            s.set_switch(BOOKMARKS_BAR, true);
+            let mut rt = Runtime::new(s, |s: &State, cx: &mut rune::Cx<State>| crate::views::window(s, cx, (0.0, BUTTONS)), size, Env::new(true, 1.0));
+            settle(&mut rt);
+            let [x, y, w, h] = rt.presented(BAR).unwrap().0;
+            assert!(x + w <= size.0 - BUTTONS && (2.0 * y + h - crate::design::size::HEADER).abs() < 1.0, "{size:?}");
+            assert_eq!(rt.presented("page-area").unwrap().0[1], crate::design::size::HEADER);
+        }
+    }
+
+    #[test]
+    fn it_goes_with_a_hidden_toolbar_and_from_a_page_in_full_screen() {
+        let mut rt = window(|s| {
+            s.set_toolbar(ToolbarDesign::Classic);
+            marks(s);
+            s.set_switch(BOOKMARKS_BAR, true);
+        });
+        rt.pointer_move(700.0, 400.0);
+        rt.state.set_switch(HIDE_TOOLBAR, true);
+        settle(&mut rt);
+        assert!(!shown(&rt));
+        rt.pointer_move(700.0, 3.0);
+        settle(&mut rt);
+        assert!(shown(&rt) && rt.find("lock").is_some());
+        let at = centre(&rt, BAR);
+        rt.pointer_move(at.0, at.1);
+        settle(&mut rt);
+        rt.state.poll_sidebar();
+        std::thread::sleep(browser_core::hover::CLOSE_DELAY);
+        rt.state.poll_sidebar();
+        settle(&mut rt);
+        assert!(shown(&rt) && rt.find("lock").is_some(), "both stay while the pointer is on it");
+        rt.state.set_switch(HIDE_TOOLBAR, false);
+        rt.state.page_fullscreen = rt.state.model.active;
+        settle(&mut rt);
+        assert!(!shown(&rt));
+    }
+
+    #[test]
+    fn a_page_opens_in_this_tab_and_a_folder_opens_its_menu() {
+        let mut ids = Vec::new();
+        let mut rt = window(|s| {
+            ids = marks(s);
+            s.set_switch(BOOKMARKS_BAR, true);
+        });
+        let (folder, page) = (format!("bar-mark-{}", ids[0]), format!("bar-mark-{}", ids[1]));
+        let state = |rt: &Runtime<State>| (rt.state.active_tab().unwrap().url.clone(), rt.state.model.ephemeral_keys().len());
+        let tabs = state(&rt).1;
+        rt.click(&page);
+        settle(&mut rt);
+        assert_eq!(state(&rt), ("https://p0.test/".into(), tabs));
+        rt.update(|s, _| s.show_shelf(crate::library::Shelf::History));
+        settle(&mut rt);
+        rt.click(&page);
+        settle(&mut rt);
+        assert!(rt.state.library.shelf.is_none(), "the page shows");
+        let says = |rt: &Runtime<State>, words: &str| rt.elements().iter().any(|e| e.text.as_deref() == Some(words));
+        rt.click(&folder);
+        settle(&mut rt);
+        assert!(says(&rt, "Later") && says(&rt, "Inside") && !says(&rt, "Deep"));
+        rt.click("item-0");
+        settle(&mut rt);
+        assert!(says(&rt, "Deep"), "the folder in it opens beside it");
+        rt.click("sub-item-0");
+        settle(&mut rt);
+        assert_eq!(state(&rt), ("https://deep.test/".into(), tabs));
+        let (x, y) = centre(&rt, &page);
+        rt.button_down(x, y, rune::PointerButton::Middle);
+        rt.button_up(x, y, rune::PointerButton::Middle);
+        settle(&mut rt);
+        assert_eq!(state(&rt), ("https://p0.test/".into(), tabs + 1));
+        let held = |cmd| rune::PhysicalInput::Modifiers(rune::Mods { cmd, ..rune::Mods::NONE });
+        rt.physical_input(held(true));
+        rt.click(&page);
+        rt.physical_input(held(false));
+        settle(&mut rt);
+        assert_eq!(state(&rt), ("https://p0.test/".into(), tabs + 2));
+        rt.secondary_down(x, y);
+        rt.secondary_up(x, y);
+        settle(&mut rt);
+        assert!(says(&rt, "Open in New Tab") && says(&rt, "Move to Folder…"));
+        rt.update(|s, tx| crate::menus::pick(s, "rename", tx));
+        settle(&mut rt);
+        assert!(rt.state.library.shelf == Some(crate::library::Shelf::Bookmarks) && rt.state.library.renaming.is_some(), "a name is typed where it shows");
+    }
+
+    #[test]
+    fn a_name_picked_from_the_bar_is_typed_where_it_shows() {
+        use crate::library::Shelf;
+        type From = fn(&mut State, store::Id);
+        let places: [(&str, From); 4] = [
+            ("a page", |_, _| ()),
+            ("its own folder", |s, _| s.show_shelf(Shelf::Bookmarks)),
+            ("another folder", |s, folder| {
+                s.show_shelf(Shelf::Bookmarks);
+                s.open_folder(Some(folder));
+            }),
+            ("a search", |s, folder| {
+                s.show_shelf(Shelf::Bookmarks);
+                s.open_folder(Some(folder));
+                s.library.query = rune::TextEdit::new("Page 0");
+            }),
+        ];
+        for (place, go) in places {
+            for picked in ["rename", "folder"] {
+                let mut ids = Vec::new();
+                let mut rt = window(|s| {
+                    ids = marks(s);
+                    s.set_switch(BOOKMARKS_BAR, true);
+                });
+                rt.update(|s, _| go(s, ids[0]));
+                rt.update(|s, _| while s.poll_library() {});
+                settle(&mut rt);
+                rt.update(|s, tx| crate::menus::more::bookmark(s, ids[1], format!("bar-mark-{}", ids[1]), tx));
+                rt.update(|s, tx| crate::menus::pick(s, picked, tx));
+                rt.update(|s, _| while s.poll_library() {});
+                settle(&mut rt);
+                strike(&mut rt, Key::Text("Zed".into()));
+                strike(&mut rt, Key::Enter);
+                let named = rt.state.bookmarks().iter().find(|b| b.title == "Zed").cloned();
+                let named = named.unwrap_or_else(|| panic!("{picked} from {place}"));
+                assert_eq!((named.parent_id, named.id == ids[1]), (None, picked == "rename"), "{picked} from {place}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_search_in_the_library_leaves_the_order_of_the_bar_alone() {
+        let mut ids = Vec::new();
+        let mut rt = window(|s| {
+            ids = marks(s);
+            s.set_switch(BOOKMARKS_BAR, true);
+            s.show_shelf(crate::library::Shelf::History);
+            s.library.query = rune::TextEdit::new("Page");
+        });
+        let order = |s: &State| s.bookmarks().iter().filter(|b| b.parent_id.is_none()).map(|b| b.id).collect::<Vec<_>>();
+        for (anchor, moves) in [(BAR.to_owned(), false), (crate::marks_bar::key(ids[1]), true)] {
+            let mut expected = order(&rt.state);
+            assert_eq!(expected[..2], ids[..2]);
+            if moves {
+                expected.swap(0, 1);
+            }
+            rt.update(|s, tx| crate::menus::more::bookmark(s, ids[1], anchor.clone(), tx));
+            settle(&mut rt);
+            rt.click("item-5");
+            settle(&mut rt);
+            assert_eq!(order(&rt.state), expected, "{anchor}: a page steps past the folder beside it");
+        }
+    }
+
+    #[test]
+    fn the_keyboard_goes_along_it_by_the_arrows() {
+        let mut ids = Vec::new();
+        let mut rt = window(|s| {
+            ids = marks(s);
+            s.set_switch(BOOKMARKS_BAR, true);
+        });
+        rt.update(|_, tx| tx.focus(format!("bar-mark-{}", ids[0]), true));
+        settle(&mut rt);
+        strike(&mut rt, Key::Right);
+        assert_eq!(focused(&mut rt), Some(format!("bar-mark-{}", ids[1])));
+        strike(&mut rt, Key::Enter);
+        assert_eq!(rt.state.active_tab().unwrap().url, "https://p0.test/");
+    }
 }

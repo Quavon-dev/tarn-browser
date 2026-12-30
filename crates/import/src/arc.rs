@@ -6,10 +6,9 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use crate::{Bookmark, Error, MAX_DEPTH, Parsed, Result, Route, Sidebar, Space, read_json, title, web_url};
+use crate::{Bookmark, Error, MAX_DEPTH, MAX_ITEMS, Parsed, Result, Route, Sidebar, Space, read_json, title, web_url};
 
 const MAX_FILE: u64 = 64 * 1024 * 1024;
-const MAX_ITEMS: usize = 50_000;
 const MAX_SPACES: usize = 100;
 const MAX_ROUTING_FILE: u64 = 4 * 1024 * 1024;
 const MAX_ROUTES: usize = 1000;

@@ -3,6 +3,7 @@
 
 //! The library's and the page tools' menus, and the questions they ask before something is lost.
 
+use browser_core::bookmarks::{Place, step, step_among_alike};
 use browser_core::library::HistoryRange;
 
 use super::*;
@@ -69,11 +70,16 @@ pub fn clear_history(s: &mut State, anchor: &str, tx: &mut Tx) {
     });
 }
 
+/// The place one step on for a bookmark.
+pub type Step = fn(&[store::Bookmark], store::Id, bool) -> Option<(store::Id, Place)>;
+
 pub fn bookmark(s: &mut State, id: store::Id, anchor: String, tx: &mut Tx) {
     let marks = s.bookmarks();
     let Some(mark) = marks.iter().find(|b| b.id == id).cloned() else { return };
-    let ordered = s.library.query.text.trim().is_empty();
-    let step = |up| ordered && browser_core::bookmarks::step_among_alike(&marks, id, up).is_some();
+    let in_bar = anchor == crate::marks_bar::key(id);
+    let ordered = in_bar || s.library.shelf.is_none() || s.library.query.text.trim().is_empty();
+    let by: Step = if in_bar { step } else { step_among_alike };
+    let moves = |up| ordered && by(&marks, id, up).is_some();
     let mut entries = Vec::new();
     if mark.url.is_some() {
         entries.extend([
@@ -85,8 +91,8 @@ pub fn bookmark(s: &mut State, id: store::Id, anchor: String, tx: &mut Tx) {
     entries.extend([
         Entry::Item(Item::new("rename", "Rename").icon("pencil")),
         Entry::Item(Item::new("move", "Move to Folder…").icon("folder")),
-        Entry::Item(Item::new("up", "Move Up").icon("arrow-up").enabled(step(true))),
-        Entry::Item(Item::new("down", "Move Down").icon("arrow-down").enabled(step(false))),
+        Entry::Item(Item::new("up", "Move Up").icon("arrow-up").enabled(moves(true))),
+        Entry::Item(Item::new("down", "Move Down").icon("arrow-down").enabled(moves(false))),
         Entry::Item(Item::new("folder", "New Folder").icon("folder-plus")),
         Entry::Separator,
         danger(Item::new("delete", "Delete").icon("trash")),
@@ -95,13 +101,28 @@ pub fn bookmark(s: &mut State, id: store::Id, anchor: String, tx: &mut Tx) {
     open(s, tx, anchor, Side::Bottom, Align::End, 220.0, entries, move |s, picked, tx| match picked {
         "open" => s.new_tab(mark.url.as_deref().unwrap_or_default()),
         "copy" => tx.copy(mark.url.clone().unwrap_or_default()),
-        "rename" => s.rename_mark(id),
+        "rename" => {
+            s.show_mark(id);
+            s.rename_mark(id);
+        }
         "move" => move_bookmark(s, id, row.clone(), tx),
-        "folder" => s.new_mark_folder(),
-        "up" | "down" => s.step_mark(id, picked == "up"),
+        "folder" => {
+            s.show_shelf(Shelf::Bookmarks);
+            s.open_folder(mark.parent_id);
+            s.new_mark_folder();
+        }
+        "up" | "down" => s.step_mark(id, picked == "up", by),
         "delete" => delete_bookmark(s, id, row.clone(), tx),
         _ => {}
     });
+}
+
+/// Bringing bookmarks in from a file and saving them as one.
+pub fn bookmark_files(s: &mut State, tx: &mut Tx) {
+    let known = s.palette_state();
+    let ways = [(Command::ImportBookmarks, "file-down"), (Command::ExportBookmarks, "share")];
+    let entries = ways.into_iter().filter(|(c, _)| s.runs(*c, &known)).map(|(c, icon)| with_icon(s, c, icon)).collect();
+    open(s, tx, "marks-more", Side::Bottom, Align::End, 260.0, entries, run_item);
 }
 
 /// The menu of a page in History, or of an open tab in Memory.

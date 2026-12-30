@@ -4,7 +4,7 @@
 //! The Memory shelf: what each tab's page costs, read again every few seconds while it is shown.
 
 use std::cmp::Reverse;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use browser_core::memory::{Cost, Samples, Usage, costs, detail};
@@ -73,8 +73,8 @@ impl State {
                 found.insert(*key, Cost { footprint, cpu: Some(cpu), sharing: 1 });
             }
         }
-        let live = pids.iter().filter_map(|(_, pid)| Some((*pid, crate::native::usage(*pid)?)));
-        let live: HashMap<i32, Usage> = live.collect();
+        let processes: HashSet<i32> = pids.iter().map(|(_, pid)| *pid).collect();
+        let live: HashMap<i32, Usage> = processes.into_iter().filter_map(|pid| Some((pid, crate::native::usage(pid)?))).collect();
         let memory = &mut self.library.memory;
         let used: u64 = live.values().map(|u| u.footprint).chain(found.values().map(|c| c.footprint)).sum();
         memory.samples.record(live, Instant::now());

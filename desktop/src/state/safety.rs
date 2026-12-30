@@ -187,9 +187,9 @@ struct Front {
     layout: Layout,
 }
 
-/// Whether the sidebar shows and how wide it is, the size of the page and whether the bar above it is folded away: what moves the controls
-/// on a page. Also whether the command bar lies over them.
-type Layout = (bool, f32, (f32, f32, f32), bool, bool, bool);
+/// Whether the sidebar shows and how wide it is, the size of the page and whether the bar above it is folded away,
+/// and whether the bookmarks bar stands there: what moves the controls on a page. Also whether the command bar lies over them.
+type Layout = (bool, f32, (f32, f32, f32), bool, bool, bool, bool);
 
 /// How long the site card stays opaque, as the system blurs nothing under a card that still moves.
 const STANDS: Duration = Duration::from_millis(700);
@@ -427,7 +427,8 @@ impl State {
     }
 
     fn front(&self) -> Front {
-        let layout = (self.sidebar, self.sidebar_width, self.engine.size, self.toolbar_hidden(), self.command_over(), self.assistant.open);
+        let layout =
+            (self.sidebar, self.sidebar_width, self.engine.size, self.toolbar_hidden(), self.marks_bar.get(), self.command_over(), self.assistant.open);
         let Some(t) = self.tab_safety() else { return Front { layout, ..Front::default() } };
         Front {
             tab: self.model.active,

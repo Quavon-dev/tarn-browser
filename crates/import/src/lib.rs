@@ -357,7 +357,11 @@ fn keys(_: (&str, &str)) -> Result<crypto::Keys> {
 }
 
 /// Bookmark trees deeper than this are cut off; a crafted source cannot recurse without end.
-const MAX_DEPTH: usize = 64;
+pub const MAX_DEPTH: usize = 64;
+
+/// Links and folders read from one file.
+pub const MAX_ITEMS: usize = 50_000;
+pub const MAX_BOOKMARKS_FILE: u64 = 64 * 1024 * 1024;
 
 /// Rows read per source and kind; a crafted database cannot exhaust memory. History keeps the newest.
 const MAX_ROWS: usize = 500_000;
@@ -381,7 +385,7 @@ fn collect<T>(rows: &mut rusqlite::Rows<'_>, mut read: impl FnMut(&rusqlite::Row
 }
 
 /// Titles are cut to the length Tarn keeps for a page title.
-fn title(mut s: String) -> String {
+pub fn title(mut s: String) -> String {
     if let Some((cut, _)) = s.char_indices().nth(1024) {
         s.truncate(cut);
         s.shrink_to_fit();
@@ -390,7 +394,7 @@ fn title(mut s: String) -> String {
 }
 
 /// Only pages a browser tab can open again are imported.
-fn web_url(url: &str) -> bool {
+pub fn web_url(url: &str) -> bool {
     if url.len() > MAX_URL {
         return false;
     }
@@ -401,12 +405,16 @@ fn web_url(url: &str) -> bool {
 /// Reads a JSON file of at most `cap` bytes; `what` names it in a format error, `too_large`
 /// in a size error.
 fn read_json(path: &Path, cap: u64, what: &'static str, too_large: &'static str) -> Result<serde_json::Value> {
+    serde_json::from_slice(&read_capped(path, cap, too_large)?).map_err(|_| Error::Format(what))
+}
+
+pub fn read_capped(path: &Path, cap: u64, too_large: &'static str) -> Result<Vec<u8>> {
     let mut data = Vec::new();
     std::io::Read::read_to_end(&mut std::io::Read::take(std::fs::File::open(path)?, cap + 1), &mut data)?;
     if data.len() as u64 > cap {
         return Err(Error::Format(too_large));
     }
-    serde_json::from_slice(&data).map_err(|_| Error::Format(what))
+    Ok(data)
 }
 
 /// Opens a source database read-only and immutable, so no journal or copy is written and a

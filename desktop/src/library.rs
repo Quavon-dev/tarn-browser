@@ -324,14 +324,29 @@ impl State {
     }
 
     pub fn new_mark_folder(&mut self) {
+        if !self.library.query.text.trim().is_empty() {
+            self.open_folder(self.library.folder);
+        }
         let Some((private, profile)) = self.model.profile() else { return };
         if let Some(id) = bookmarks::new_folder(self.core.store(private), profile, self.library.folder, now()) {
             self.rename_mark(id);
         }
     }
 
+    /// Shows the folder `id` is in on the Bookmarks page, unless its row is there already: names are
+    /// typed in it.
+    pub fn show_mark(&mut self, id: Id) {
+        let row = |r: &Row| matches!(r, Row::Folder { id: mark, .. } | Row::Page { mark, .. } if *mark == id);
+        if self.library.shelf != Some(Shelf::Bookmarks) || !self.library.rows.iter().any(row) {
+            let parent = self.bookmarks().iter().find(|b| b.id == id).and_then(|b| b.parent_id);
+            self.show_shelf(Shelf::Bookmarks);
+            self.open_folder(parent);
+        }
+    }
+
     pub fn rename_mark(&mut self, id: Id) {
         let Some(title) = self.bookmarks().iter().find(|b| b.id == id).map(|b| b.title.clone()) else { return };
+        self.library.query.focused = false;
         self.library.renaming = Some((id, selected(title)));
     }
 
@@ -382,9 +397,9 @@ impl State {
         self.core.store(self.model.private()).move_bookmark(id, parent).ok();
     }
 
-    pub fn step_mark(&mut self, id: Id, up: bool) {
+    pub fn step_mark(&mut self, id: Id, up: bool, step: crate::menus::more::Step) {
         let marks = self.bookmarks();
-        if let Some((target, place)) = bookmarks::step_among_alike(&marks, id, up) {
+        if let Some((target, place)) = step(&marks, id, up) {
             self.place_mark(&marks, id, target, place);
         }
     }
@@ -1339,6 +1354,27 @@ mod tests {
         s.command.as_mut().unwrap().set_selection(3, 3);
         s.expand_snippet(|s| s.command.as_mut());
         assert_eq!(&*s.command.as_ref().unwrap().text, "github.com/tarn");
+    }
+
+    #[test]
+    fn a_bookmark_named_from_the_bar_is_in_sight_wherever_the_bookmarks_page_was() {
+        let mut s = fresh();
+        let profile = s.saved_profile().unwrap();
+        let add = |parent, url| s.core.disk.add_bookmark(profile, parent, url, "A", 0).unwrap().id;
+        let folder = add(None, None);
+        let (page, inside) = (add(None, Some("https://a.test/")), add(Some(folder), Some("https://b.test/")));
+        let named = |s: &State, id| s.library.rows.iter().any(|r| matches!(r, Row::Page { mark, .. } if *mark == id));
+        s.show_shelf(Shelf::Bookmarks);
+        s.open_folder(Some(folder));
+        s.show_mark(inside);
+        assert!(s.library.folder == Some(folder) && named(&s, inside), "it stays where the row is");
+        s.show_mark(page);
+        assert!(s.library.folder.is_none() && named(&s, page));
+        s.library.query = TextEdit::new("A");
+        s.new_mark_folder();
+        s.refresh_library();
+        let (made, _) = s.library.renaming.as_ref().unwrap();
+        assert!(s.library.rows.iter().any(|r| matches!(r, Row::Folder { id, .. } if id == made)), "a new folder leaves the search");
     }
 
     #[test]

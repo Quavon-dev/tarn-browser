@@ -53,6 +53,11 @@ fn browsers(s: &State, picked: usize, p: &Palette) -> El {
     row().key("import-sources").role("radiogroup").label("Browser").w_full().flex_wrap().justify_center().gap(space::S2).children(tiles)
 }
 
+fn from_file(s: &State, p: &Palette) -> Option<El> {
+    let takes = s.import_refused().is_none() && s.library.import.running().is_none();
+    takes.then(|| frame::button(s, "import-file", None, "Bookmark File…", p, |s, tx| s.pick_bookmark_file(tx)).label("Import a bookmark file"))
+}
+
 /// What comes from the picked browser, and the ways to bring it.
 fn choices(s: &State, ix: usize, p: &Palette) -> Option<El> {
     let source = s.library.import.sources.get(ix)?;
@@ -71,6 +76,7 @@ fn choices(s: &State, ix: usize, p: &Palette) -> Option<El> {
     let all = if ask.cookies { format!("Import All from {name}") } else { format!("Import from {name}") };
     let ways = row().w_full().flex_wrap().justify_center().gap(10.0).child(frame::main_button(s, "import-all", None, &all, start(true)));
     let ways = ways.children(ask.cookies.then(|| frame::button(s, "import-some", None, "History and Bookmarks Only", p, start(false))));
+    let ways = ways.children(from_file(s, p));
     let centred = |words: String| text(words).color(p.ink).align(Align::Center).wrap();
     let words = col().w_full().gap(space::S2).items_center().child(centred(ask.message).font(type_::STRONG.lh(18.0)));
     let words = words.child(centred(ask.detail).font(type_::BODY.lh(18.0)).color(p.ink_muted).max_w(520.0));
@@ -87,7 +93,12 @@ pub fn page(s: &State, p: &Palette) -> El {
         };
         let empty =
             frame::empty(s, Shelf::Import.icon(), "No supported browser found", Some("Install or open another browser on this device, then come back."), p);
-        return frame::page(s, Shelf::Import, frame::WIDTH, vec![frame::head(s, Shelf::Import.label(), Some(sub), None, vec![], p), empty]);
+        return frame::page(
+            s,
+            Shelf::Import,
+            frame::WIDTH,
+            vec![frame::head(s, Shelf::Import.label(), Some(sub), None, from_file(s, p).into_iter().collect(), p), empty],
+        );
     }
     let dark = s.drawn_dark.get();
     // Light glass over a pale ground is only a grey stain on it.

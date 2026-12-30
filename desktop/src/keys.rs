@@ -16,6 +16,7 @@ pub enum Command {
     GesturesBar,
     SidebarChats,
     SidebarBookmarks,
+    BookmarksBar,
     ShowLibrary,
     ReadingList,
     DuplicateTab,
@@ -59,6 +60,8 @@ pub enum Command {
     ShowHistory,
     ShowDownloads,
     ImportData,
+    ImportBookmarks,
+    ExportBookmarks,
     ClearHistory,
     ShowNotes,
     NewNote,
@@ -336,6 +339,7 @@ pub const ALL: &[Spec] = &[
     Spec { command: Command::ShowLibrary, id: "tarn.library", title: "Show Library", group: "Library", default: "mod+shift+a" },
     Spec { command: Command::NewSpace, id: "tarn.new-space", title: "New Space…", group: "Spaces", default: "mod+shift+s" },
     Spec { command: Command::TabsOnTop, id: "tarn.tabs-on-top", title: "Tabs on Top", group: "Window", default: "mod+alt+shift+t" },
+    Spec { command: Command::BookmarksBar, id: "tarn.bookmarks-bar", title: "Bookmarks Bar", group: "Window", default: "mod+shift+b" },
 ];
 
 const UNBOUND: &[Spec] = &[
@@ -424,6 +428,8 @@ const UNBOUND: &[Spec] = &[
     Spec { command: Command::BookmarkAll, id: "tarn.bookmark-all", title: "Bookmark All Tabs", group: "Library", default: "" },
     Spec { command: Command::SaveForLater, id: "tarn.save-for-later", title: "Save to Reading List", group: "Library", default: "" },
     Spec { command: Command::ImportData, id: "tarn.import", title: "Import from Another Browser…", group: "Library", default: "" },
+    Spec { command: Command::ImportBookmarks, id: "tarn.import-bookmarks", title: "Import Bookmarks from File…", group: "Library", default: "" },
+    Spec { command: Command::ExportBookmarks, id: "tarn.export-bookmarks", title: "Export Bookmarks…", group: "Library", default: "" },
     Spec { command: Command::ClearHistory, id: "tarn.clear-history", title: "Clear History…", group: "History", default: "" },
     Spec { command: Command::ScreenshotArea, id: "tarn.screenshot-area", title: "Capture Area…", group: "Page", default: "" },
     Spec { command: Command::ScreenshotFull, id: "tarn.screenshot-full", title: "Capture Full Page", group: "Page", default: "" },

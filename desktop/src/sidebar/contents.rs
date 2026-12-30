@@ -297,7 +297,7 @@ fn header(key: &'static str, label: &'static str, open: bool, flip: fn(&mut Stat
         .child(spacer())
 }
 
-fn hide_menu(s: &mut State, anchor: &'static str, hide: &'static str, switch: Switch, first: Option<Command>, tx: &mut Tx) {
+pub fn hide_menu(s: &mut State, anchor: &'static str, hide: &'static str, switch: Switch, first: Option<Command>, tx: &mut Tx) {
     let mut entries: Vec<Entry> = first.map(|c| command_item(s, c)).into_iter().collect();
     entries.push(Entry::Item(MenuItem::new("hide", hide).icon("eye-off")));
     entries.push(Entry::Separator);

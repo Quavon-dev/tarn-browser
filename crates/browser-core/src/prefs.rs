@@ -122,6 +122,8 @@ impl ToolbarDesign {
 pub const SIDEBAR_CHATS: Switch = Switch { key: "sidebar_chats", default: true };
 /// The profile's bookmarks in the sidebar, folded until opened.
 pub const SIDEBAR_BOOKMARKS: Switch = Switch { key: "sidebar_bookmarks", default: true };
+/// The profile's top-level bookmarks and folders in a row above the page, on the desktop.
+pub const BOOKMARKS_BAR: Switch = Switch { key: "bookmarks_bar", default: false };
 /// The compact row of pinned sites in place of square or wide tiles.
 pub const SMALL_TILES: Switch = Switch { key: "sidebar_small_tiles", default: false };
 /// Wide, short pinned tiles in place of square ones.
@@ -435,6 +437,7 @@ mod tests {
         assert_eq!(ToolbarDesign::of(&store), ToolbarDesign::Sidebar);
         assert!(!AUTO_HIDE_SIDEBAR.on(&store));
         assert!(!HIDE_TOOLBAR.on(&store));
+        assert!(!BOOKMARKS_BAR.on(&store));
         for design in ToolbarDesign::ALL {
             design.switches().into_iter().for_each(|(switch, on)| assert!(switch.set(&store, on)));
             assert_eq!(ToolbarDesign::of(&store), design);

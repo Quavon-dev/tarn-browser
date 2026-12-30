@@ -5,13 +5,12 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use crate::{Bookmark, Cookie, Error, MAX_DEPTH, Parsed, Result, SameSite, Visit, collect, crypto, open, read_json, title, web_url};
+use crate::{Bookmark, Cookie, Error, MAX_BOOKMARKS_FILE, MAX_DEPTH, Parsed, Result, SameSite, Visit, collect, crypto, open, read_json, title, web_url};
 
 /// Seconds between 1601-01-01, Chromium's epoch, and the Unix epoch.
 const EPOCH_DELTA: i64 = 11_644_473_600;
 /// From this cookie database version on, every encrypted value starts with its host's hash.
 const HASHED_VERSION: i64 = 24;
-const MAX_BOOKMARKS_FILE: u64 = 64 * 1024 * 1024;
 
 fn unix_seconds(chromium_micros: i64) -> i64 {
     chromium_micros / 1_000_000 - EPOCH_DELTA

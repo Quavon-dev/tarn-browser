@@ -213,6 +213,7 @@ fn page_on_top(s: &State) -> bool {
         && !s.page_replaced()
         && s.agent_banner().is_none()
         && s.panel_name().is_none()
+        && !s.marks_bar.get()
 }
 
 /// Where something `wide` in the middle of the page's top starts: `gap` from the edge, or below the
@@ -286,6 +287,7 @@ pub fn window(s: &State, cx: &mut Cx<State>, (lead, trail): (f32, f32)) -> El {
     // The assistant lies under the window's buttons instead of the page, except below the top bar.
     let beyond = if s.assistant.open && s.layout != Layout::TopTabs { 0.0 } else { trail };
     s.buttons.set(beyond);
+    s.marks_bar.set(crate::marks_bar::shows(s));
     s.drawn_size.set(Some(cx.window_size().into()));
     let cover = crate::tools::cover(s, &s.palette(dark));
     let covered = cover.is_some();
@@ -463,6 +465,8 @@ fn perform(s: &mut State, c: Command, tx: &mut Tx) {
                 s.toggle_shelf(shelf);
             }
         }
+        Command::ImportBookmarks => s.pick_bookmark_file(tx),
+        Command::ExportBookmarks => s.export_bookmarks(tx),
         Command::NewNote => s.new_entry(crate::library::Shelf::Notes),
         Command::NewSnippet => s.new_entry(crate::library::Shelf::Snippets),
         Command::NewEasel => s.new_entry(crate::library::Shelf::Easels),
@@ -578,6 +582,7 @@ fn perform(s: &mut State, c: Command, tx: &mut Tx) {
         Command::GesturesBar => s.toggle_layout(Layout::Gestures),
         Command::SidebarChats => s.flip(browser_core::prefs::SIDEBAR_CHATS, "Chats in the sidebar"),
         Command::SidebarBookmarks => s.flip(browser_core::prefs::SIDEBAR_BOOKMARKS, "Bookmarks in the sidebar"),
+        Command::BookmarksBar => s.flip(browser_core::prefs::BOOKMARKS_BAR, "Bookmarks bar"),
         Command::ShowLibrary => s.toggle_library(),
         Command::ReadingList => s.show_reading_list(),
         Command::DuplicateTab => {
@@ -1098,7 +1103,7 @@ pub(crate) fn top_bar(s: &State, dark: bool, (lead, trail): (f32, f32)) -> El {
 
 /// Tells the hidden bar where the pointer is. The top edge also reports a leave when the bar takes its place.
 fn watch_toolbar(r: El) -> El {
-    r.on_hover_change(|s: &mut State, inside: bool, tx: &mut Tx| s.over_toolbar(inside || tx.is_hovered("toolbar")))
+    r.on_hover_change(|s: &mut State, inside: bool, tx: &mut Tx| s.over_toolbar(inside || tx.is_hovered("toolbar") || tx.is_hovered(crate::marks_bar::KEY)))
 }
 
 fn card(s: &State, cx: &Cx<State>, p: &Palette, dark: bool, (lead, trail): (f32, f32), cover: Option<El>) -> El {
@@ -1117,19 +1122,24 @@ fn card(s: &State, cx: &Cx<State>, p: &Palette, dark: bool, (lead, trail): (f32,
         },
     };
     drop(content);
+    let bare = s.layout == Layout::TopTabs || toolbar_in_sidebar(s) || hidden;
+    // Alone at the card's top the bookmarks take the line of the window's own buttons.
+    let beside_buttons = bare && trail > 0.0 && s.marks_bar.get() && s.agent_banner().is_none();
+    let marks = crate::marks_bar::view(s, dark, bare, if beside_buttons { trail } else { 0.0 });
     col()
         .key("card")
         .w_full()
         .grow(1.0)
         .min_h(0.0)
         // What hangs from the toolbar hangs from the card's top edge while another sheet has it.
-        .child(if s.layout == Layout::TopTabs || toolbar_in_sidebar(s) || hidden {
-            el().key("toolbar").w_full().h(if trail > 0.0 && !on_top { size::HEADER } else { 0.0 }).window_drag()
+        .child(if bare {
+            el().key("toolbar").w_full().h(if trail > 0.0 && !on_top && !beside_buttons { size::HEADER } else { 0.0 }).window_drag()
         } else {
             let bar = toolbar(s, dark, (lead, trail));
             if hides { watch_toolbar(bar) } else { bar }
         })
         .children(crate::agent::bar(s))
+        .children(marks.map(|bar| if hides { watch_toolbar(bar) } else { bar }))
         .child(crate::extensions::beside(s, p, body))
         // Only a disc, or one pill for three buttons, under the window's own: enough to read them by.
         .children((trail > 0.0 && !s.on_start_page()).then(|| {

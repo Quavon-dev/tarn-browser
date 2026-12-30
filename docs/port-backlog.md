@@ -21,6 +21,32 @@ Reference: <files of the clients that have it, e.g. crates/app/...>.
 
 ## Open
 
+### Bookmark files (2026-12-29)
+
+What it does: bookmarks come in from an HTML file, as every browser saves one, into the folder
+"Imported from Bookmark File", and all bookmarks of a profile go out to one.
+Shared API: `browser_core::bookmark_html::{read, html, write, summary, EXTENSIONS, EXPORT_NAME}`,
+`Core::import_bookmark_file`; ask `Core::import_target` before the picker opens as well.
+Reference: `desktop/src/library/import.rs` (`pick_bookmark_file`, `export_bookmarks`),
+`desktop/src/menus/more.rs` (`bookmark_files`).
+
+- [x] macOS, Windows, Linux — the Rune desktop shell
+- [ ] iOS — `mobile/ios/Tarn`: both in the bookmarks' menu, through the system's document picker
+- [ ] Android — as iOS, in `mobile/android/host`; `write` needs a path, so save `html` through the picked document
+
+### Bookmarks bar (2026-12-29)
+
+What it does: the profile's top-level bookmarks and folders in a row above the page, off by default;
+a folder opens as a menu with Open All in New Tabs. It takes no room without bookmarks.
+Shared API: `browser_core::prefs::BOOKMARKS_BAR`, `browser_core::bookmarks::open_all` (what opens and
+what is asked first).
+Reference: `desktop/src/marks_bar.rs`.
+
+- [x] macOS, Windows, Linux — the Rune desktop shell
+- [ ] iOS — `mobile/ios/Tarn`: on the iPad, under the bar with the address; an iPhone has no room for a
+  row, so there only Open All in New Tabs in a folder's menu
+- [ ] Android — as iOS, in `mobile/android/host`, the row on tablets
+
 ### A mark on a space with its own sign-ins (2026-12-28)
 
 What it does: a key beside the space's name shows that it keeps cookies and site data of its own.

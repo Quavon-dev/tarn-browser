@@ -113,7 +113,6 @@ impl SyncDir for FsDir {
     }
 
     fn write_atomic(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
-        use std::io::Write;
         let tmp = self.0.join(format!(".{name}.tmp"));
         // Whoever shares the folder could plant a link here: remove the entry, then create it
         // exclusively, which never follows a link.
@@ -121,11 +120,21 @@ impl SyncDir for FsDir {
             Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
             _ => {}
         }
-        let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        std::fs::rename(tmp, self.0.join(name))
+        let file = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;
+        fill_and_rename(file, &tmp, &self.0.join(name), bytes)
     }
+}
+
+/// Writes `file`, just created at `tmp`, and moves it to `to`; `tmp` is gone either way.
+pub(crate) fn fill_and_rename(mut file: std::fs::File, tmp: &Path, to: &Path, bytes: &[u8]) -> io::Result<()> {
+    use std::io::Write;
+    let written = file.write_all(bytes).and_then(|()| file.sync_all());
+    drop(file);
+    let written = written.and_then(|()| std::fs::rename(tmp, to));
+    if written.is_err() {
+        std::fs::remove_file(tmp).ok();
+    }
+    written
 }
 
 #[derive(Debug)]
@@ -687,6 +696,14 @@ mod tests {
         std::os::unix::fs::symlink(outside.path(), folder.path().join("y.tarnsync")).unwrap();
         assert!(FsDir(folder.path().to_owned()).read("y.tarnsync").is_err());
         assert_eq!(FsDir(folder.path().to_owned()).read("x.tarnsync").unwrap(), b"new");
+    }
+
+    #[test]
+    fn a_write_that_fails_leaves_nothing_behind() {
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(folder.path().join("x.tarnsync/full")).unwrap();
+        assert!(FsDir(folder.path().to_owned()).write_atomic("x.tarnsync", b"new").is_err());
+        assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 1);
     }
 
     #[test]
