@@ -603,6 +603,8 @@ impl Swipe {
 const COMMIT: f32 = 0.35;
 const FLING: f32 = 12.;
 const ENGAGE: f32 = 10.;
+/// How far up or down the fingers may stray before a drag that is not sideways yet is a scroll.
+const STRAY: f32 = 3.;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Drag {
@@ -651,6 +653,11 @@ impl Pan {
             }
             Phase::Moved => None,
         }
+    }
+
+    /// Whether the fingers may still be starting sideways, so that a list should not scroll yet.
+    pub fn undecided(&self) -> bool {
+        self.armed && !self.engaged && (self.dx.abs() > self.dy.abs() || self.dy.abs() < STRAY)
     }
 }
 
@@ -979,6 +986,22 @@ mod tests {
         pan(&mut p, Phase::Moved, 40., 0.);
         pan(&mut p, Phase::Moved, -2., 0.);
         assert_eq!(pan(&mut p, Phase::Ended, 0., 0.), Some(Drag::Release(None)), "short and slow springs back");
+    }
+
+    #[test]
+    fn a_drag_stays_undecided_until_it_is_clearly_a_scroll() {
+        let mut p = Pan::default();
+        assert!(!p.undecided(), "no gesture");
+        pan(&mut p, Phase::Started, 0., 0.);
+        pan(&mut p, Phase::Moved, 0., 2.);
+        assert!(p.undecided(), "a slanted start");
+        pan(&mut p, Phase::Moved, 0., 1.);
+        assert!(!p.undecided(), "a scroll");
+        pan(&mut p, Phase::Started, 0., 0.);
+        pan(&mut p, Phase::Moved, 6., 4.);
+        assert!(p.undecided(), "sideways, but not far enough yet");
+        pan(&mut p, Phase::Ended, 0., 0.);
+        assert!(!p.undecided());
     }
 
     #[test]
