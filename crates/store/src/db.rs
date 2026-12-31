@@ -21,6 +21,16 @@ use crate::models::{
 /// `tabs.opened_by_link` of a localhost link from another app; versions before it read a link.
 const OPENED_BY_APP: i64 = 2;
 
+/// The `+` keeps SQLite from finding each title by walking the visits newest first, which takes
+/// seconds in a long history, instead of by its address.
+const HISTORY: &str = "SELECT url, (SELECT title FROM history WHERE profile_id = ?1 AND url = seen.url ORDER BY +visited_at DESC, id DESC LIMIT 1), v, n, t
+     FROM (
+         SELECT url, MAX(visited_at) AS v, COUNT(*) AS n, SUM(typed) AS t FROM (
+             SELECT url, visited_at, typed FROM history WHERE profile_id = ?1
+             ORDER BY visited_at DESC LIMIT ?3
+         ) GROUP BY url ORDER BY v DESC LIMIT ?2
+     ) AS seen ORDER BY v DESC";
+
 const MIGRATIONS: &[&str] = &[
     include_str!("schema.sql"),
     "CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
@@ -2222,15 +2232,7 @@ impl Store {
     /// `limit * 50` visits are read, so the cost follows the request rather than the size of the
     /// history; a URL last visited before that window is left out.
     pub fn history(&self, profile_id: Id, limit: usize) -> Result<Vec<HistoryEntry>> {
-        let mut stmt = self.conn.prepare_cached(
-            "SELECT url, (SELECT title FROM history WHERE profile_id = ?1 AND url = seen.url ORDER BY visited_at DESC, id DESC LIMIT 1), v, n, t
-             FROM (
-                 SELECT url, MAX(visited_at) AS v, COUNT(*) AS n, SUM(typed) AS t FROM (
-                     SELECT url, visited_at, typed FROM history WHERE profile_id = ?1
-                     ORDER BY visited_at DESC LIMIT ?3
-                 ) GROUP BY url ORDER BY v DESC LIMIT ?2
-             ) AS seen ORDER BY v DESC",
-        )?;
+        let mut stmt = self.conn.prepare_cached(HISTORY)?;
         let rows = stmt.query_map(params![profile_id, limit as i64, limit.saturating_mul(50) as i64], |r| {
             Ok(HistoryEntry { url: r.get(0)?, title: r.get(1)?, visited_at: r.get(2)?, visits: r.get(3)?, typed: r.get(4)? })
         })?;
@@ -4061,6 +4063,14 @@ mod tests {
         }
         let named: Vec<_> = s.history(p, 10).unwrap().into_iter().map(|h| (h.title, h.visits, h.typed)).collect();
         assert_eq!(named, [("New".to_owned(), 2, 1), ("New".to_owned(), 2, 1)]);
+    }
+
+    #[test]
+    fn a_title_in_a_long_history_is_found_by_its_address() {
+        let store = Store::open_in_memory().unwrap();
+        let mut plan = store.conn.prepare(&format!("EXPLAIN QUERY PLAN {HISTORY}")).unwrap();
+        let steps: Vec<String> = plan.query_map(params![1, 10, 500], |r| r.get(3)).unwrap().collect::<rusqlite::Result<_>>().unwrap();
+        assert!(steps.iter().any(|step| step.contains("history_profile_url (profile_id=? AND url=?)")), "{steps:?}");
     }
 
     #[test]
