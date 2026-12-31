@@ -17,6 +17,7 @@ expect "code" docs/vex.json
 expect "code shared desktop mobile linux" crates/app/src/lib.rs README.md
 expect "code shared desktop nsh mobile linux" .github/workflows/ci.yml
 expect "code" .github/workflows/ci-retry.yml .github/zizmor.yml
+expect "code desktop" .github/cargo-tests.toml
 expect "code" .github/workflows/release.yml
 expect "code shared desktop mobile linux" .github/workflows/nightly.yml scripts/appcast.sh
 expect "code shared desktop mobile linux" Cargo.lock

@@ -61,7 +61,8 @@ if [[ "$actual" != "$sha256" ]]; then
 fi
 if [[ "$(cat "$dest/.archive-sha256" 2>/dev/null)" != "$sha256" || ! -f "$dest/LICENSE.txt" ]]; then
   tmp="$(mktemp -d "$dest.XXXXXX")"
-  tar -xjf "$archive" -C "$tmp" --no-same-owner
+  # 7-Zip, which GitHub's runners have, unpacks bzip2 on every processor.
+  if command -v 7z >/dev/null; then 7z x -so "$archive"; else bzip2 -dc "$archive"; fi | tar -xf - -C "$tmp" --no-same-owner
   src="$tmp/$name"
   [[ -d "$src/Release" && ! -L "$src/Release" ]] || { echo "unexpected archive layout" >&2; exit 1; }
   rm -rf "$dest"

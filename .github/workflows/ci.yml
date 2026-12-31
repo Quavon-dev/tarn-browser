@@ -213,7 +213,7 @@ jobs:
           echo "CEF_PATH=$(scripts/fetch-cef.sh)" >> "$GITHUB_ENV"
       - run: cargo clippy -p tarn-desktop --all-targets --locked -- -D warnings
         working-directory: desktop
-      - run: cargo test -p tarn-desktop --locked
+      - run: cargo --config ../.github/cargo-tests.toml test -p tarn-desktop --locked
         working-directory: desktop
 
   desktop-windows:
@@ -255,11 +255,11 @@ jobs:
         run: cargo clippy -p tarn-desktop -p tarn-desktop-dll --all-targets --locked -- -D warnings
         working-directory: desktop
       - if: matrix.task == 'test'
-        run: cargo test -p tarn-desktop --locked
+        run: cargo --config ../.github/cargo-tests.toml test -p tarn-desktop --locked
         working-directory: desktop
       # Links tarn.dll, whose delay-load flags apply only to the real cdylib.
       - if: matrix.task == 'build'
-        run: cargo build -p tarn-desktop-dll --locked
+        run: cargo --config ../.github/cargo-tests.toml build -p tarn-desktop-dll --locked
         working-directory: desktop
 
   desktop-linux:
@@ -301,7 +301,7 @@ jobs:
         working-directory: desktop
       - run: |
           mkdir -m 700 "$RUNNER_TEMP/run"
-          XDG_RUNTIME_DIR="$RUNNER_TEMP/run" cargo test -p tarn-desktop -p tarn-page-display --locked
+          XDG_RUNTIME_DIR="$RUNNER_TEMP/run" cargo --config ../.github/cargo-tests.toml test -p tarn-desktop -p tarn-page-display --locked
         working-directory: desktop
 
   nsh-shared:
@@ -420,6 +420,7 @@ jobs:
       - name: WebKitGTK display tests (Xvfb)
         env:
           TARN_TEST_PACKAGE: tarn-webkit
+          TARN_TEST_JOBS: 3
         run: linux/scripts/display-tests.sh
 
   # The names main requires, each for all of a desktop client's checks. always(): were it skipped, it would count as passed.
