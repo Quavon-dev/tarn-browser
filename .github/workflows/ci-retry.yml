@@ -27,6 +27,7 @@ jobs:
         run: |
           set -euo pipefail
           shortage=false other=false
+          # macos, windows and linux only repeat the results of the jobs that did the work.
           while read -r id conclusion; do
             if [[ "$conclusion" == cancelled ]] && gh api "repos/$GH_REPO/check-runs/$id/annotations" --jq '.[].message' |
               grep -qF 'was not acquired by Runner of type hosted'; then
@@ -35,7 +36,7 @@ jobs:
               other=true
             fi
           done < <(gh api "repos/$GH_REPO/actions/runs/$RUN/jobs" --paginate \
-            --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled" or .conclusion == "timed_out") | "\(.id) \(.conclusion)"')
+            --jq '.jobs[] | select(.name | IN("macos", "windows", "linux") | not) | select(.conclusion == "failure" or .conclusion == "cancelled" or .conclusion == "timed_out") | "\(.id) \(.conclusion)"')
           if $shortage && ! $other; then
             gh run rerun "$RUN" --failed
             echo "re-ran the jobs of run $RUN that found no runner"

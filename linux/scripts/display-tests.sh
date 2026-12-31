@@ -5,7 +5,7 @@
 # temporary directory, so the ephemeral-store test can scan everything the engine wrote.
 set -e
 cd "$(dirname "$0")/.."
-bins=$(cargo test --locked --no-run --message-format=json | python3 -c "import json,sys
+bins=$(cargo test -p tarn-webkit --locked --no-run --message-format=json | python3 -c "import json,sys
 for l in sys.stdin:
     m = json.loads(l)
     if m.get(\"executable\") and m.get(\"profile\", {}).get(\"test\"): print(m[\"executable\"])")

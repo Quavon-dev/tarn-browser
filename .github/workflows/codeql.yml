@@ -40,9 +40,9 @@ jobs:
           languages: ${{ matrix.language }}
           build-mode: none
           # Rune is a dependency nine times the size of Tarn's own code; with it the Rust analysis takes hours.
+          # GPUI is a dependency as well. The apps nightlies no longer ship are analysed on main and every week.
           config: |
-            paths-ignore:
-              - vendor/rune
+            paths-ignore: ${{ github.event_name == 'pull_request' && '[vendor/rune, vendor/gpui, nsh-shared, crates/app/src, crates/ui, linux/src, mobile/app]' || '[vendor/rune, vendor/gpui]' }}
       - uses: github/codeql-action/analyze@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
         with:
           category: /language:${{ matrix.language }}

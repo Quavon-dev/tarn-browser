@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-FileCopyrightText: The Tarn contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Prints which CI jobs a change needs, as GitHub step outputs (code, shared, nsh, mobile, linux).
+# Prints which CI jobs a change needs, as GitHub step outputs (code, shared, desktop, nsh, mobile, linux).
+# engine-update is true for a change of the Chromium build while releases ship today's apps.
 # With --classify it reads changed paths from stdin; otherwise it diffs a pull request's or merge
 # queue entry's merge commit against $BASE, else its first parent. A push skips every job only when
 # its commit passed the merge queue, or its tree is exactly the head of a merged pull request whose
@@ -11,8 +12,8 @@
 # latest CI run was into main and passed.
 set -euo pipefail
 
-all() { printf '%s=true\n' code shared nsh mobile linux; }
-none() { printf '%s=false\n' code shared nsh mobile linux; }
+all() { printf '%s=true\n' code shared desktop nsh mobile linux; }
+none() { printf '%s=false\n' code shared desktop nsh mobile linux; }
 
 pull_request_passed() {
   local result
@@ -42,28 +43,30 @@ tested_head() {
 }
 
 classify() {
-  local code=false shared=false nsh=false mobile=false linux=false path
+  local engine_update=false code=false shared=false desktop=false nsh=false mobile=false linux=false path
   while IFS= read -r path; do
     [[ -n "$path" ]] || continue
     case "$path" in
       # browser-core's tests read docs/themes.md.
       docs/themes.md | docs/vex.json) ;;
+      packaging/cef.lock) ! grep -qx release=current "$(dirname "$0")/../packaging/apps.conf" || engine_update=true ;;
       *.md | docs/* | */evidence/* | LICENSE* | .github/ISSUE_TEMPLATE/* | .github/CODEOWNERS | .editorconfig) continue ;;
     esac
     code=true
     case "$path" in
       # Other workflows and GitHub settings run none of the builds; the check job lints them.
-      .github/workflows/ci.yml) shared=true ;;
+      .github/workflows/ci.yml) shared=true nsh=true ;;
       .github/* | docs/vex.json) ;;
+      # Only the desktop shell and the Flatpak that holds it build these.
+      desktop/* | vendor/rune/*) desktop=true ;;
       linux/*) linux=true ;;
       mobile/*) mobile=true ;;
       nsh-shared/*) nsh=true ;;
       *) shared=true ;;
     esac
   done
-  $shared && nsh=true
-  $nsh && mobile=true && linux=true
-  printf 'code=%s\nshared=%s\nnsh=%s\nmobile=%s\nlinux=%s\n' "$code" "$shared" "$nsh" "$mobile" "$linux"
+  $shared && desktop=true && mobile=true && linux=true
+  printf 'code=%s\nshared=%s\ndesktop=%s\nnsh=%s\nmobile=%s\nlinux=%s\nengine-update=%s\n' "$code" "$shared" "$desktop" "$nsh" "$mobile" "$linux" "$engine_update"
 }
 
 if [[ "${1:-}" == --classify ]]; then
@@ -82,4 +85,6 @@ elif [[ "${EVENT:-}" == push && -n "${GH_REPO:-}" && "${SHA:-}" =~ ^[0-9a-f]{40}
   none
 else
   all
+  # A change that cannot be read may be an engine update.
+  [[ "${EVENT:-}" != @(pull_request|merge_group) ]] || echo engine-update=true
 fi

@@ -49,7 +49,7 @@ dest="$root/target/cef/$platform"
 mkdir -p "$cache"
 if [[ ! -f "$archive" ]] || [[ "$(sha "$archive")" != "$sha256" ]]; then
   part="$(mktemp "$archive.XXXXXX")"
-  curl --proto '=https' --tlsv1.2 -sSfL -o "$part" "https://cef-builds.spotifycdn.com/${name//+/%2B}.tar.bz2"
+  curl --proto '=https' --tlsv1.2 --retry 5 -sSfL -o "$part" "https://cef-builds.spotifycdn.com/${name//+/%2B}.tar.bz2"
   mv "$part" "$archive"
   part=""
 fi

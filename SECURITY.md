@@ -105,9 +105,10 @@ first.
 
 Every pull request is checked by `cargo deny` (known vulnerabilities in RustSec, yanked crates,
 licences, sources) on every Cargo workspace, by CodeQL (Rust, Java/Kotlin, GitHub Actions; not
-the vendored Rune in `vendor/rune`, which like a crate from crates.io is not analysed), by Clippy with warnings as errors on every client, and zizmor reports workflow findings as code
+the vendored Rune and GPUI in `vendor/`, which like a crate from crates.io are not analysed, and the apps nightlies no
+longer ship only on `main` and weekly), by Clippy with warnings as errors on every client's new app, and zizmor reports workflow findings as code
 scanning alerts. `main` takes no change while a required check fails: every job of `ci.yml`
-(formatting, Clippy and tests of the shared crates and of every client, `deny` for `cargo deny` on
+(formatting, Clippy and tests of the shared crates and of every client's new app, `deny` for `cargo deny` on
 every workspace, `coverage`, and `dco`) and CodeQL; nor while a review conversation is unresolved.
 Automatic Chromium update pull requests go
 through the same checks and the same human review. The release workflow runs `cargo deny` again on

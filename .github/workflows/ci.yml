@@ -25,7 +25,7 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   # Full debug info is most of what the Rust caches hold, and together they outgrow GitHub's 10 GB
-  # limit, which evicts the iOS cache. Line tables keep file and line numbers in backtraces.
+  # limit, which evicts caches still in use. Line tables keep file and line numbers in backtraces.
   CARGO_PROFILE_DEV_DEBUG: line-tables-only
 
 jobs:
@@ -39,6 +39,8 @@ jobs:
     outputs:
       code: ${{ steps.diff.outputs.code }}
       shared: ${{ steps.diff.outputs.shared }}
+      desktop: ${{ steps.diff.outputs.desktop }}
+      engine-update: ${{ steps.diff.outputs.engine-update }}
       nsh: ${{ steps.diff.outputs.nsh }}
       mobile: ${{ steps.diff.outputs.mobile }}
       linux: ${{ steps.diff.outputs.linux }}
@@ -83,8 +85,8 @@ jobs:
   check:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
-    # engine, app, ui and ai need macOS (WebKit, AppKit, Keychain), sync depends on engine, and
-    # platform's XPC code is macOS-only; the macos job checks them. browser-core builds everywhere.
+    # engine and ai need macOS (WebKit, AppKit, Keychain), sync depends on engine, and
+    # platform's XPC code is macOS-only; the core-macos job checks them. browser-core builds everywhere.
     runs-on: ubuntu-24.04
     env:
       CRATES: -p store -p shield -p devkit -p filter-bundle -p cli-bridge -p platform -p chromium-helper -p browser-core
@@ -106,13 +108,14 @@ jobs:
       - run: cargo clippy $CRATES --all-targets --locked -- -D warnings
       - run: cargo test $CRATES --locked
 
-  macos:
+  core-macos:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.shared != 'false' }}
     runs-on: macos-15
     timeout-minutes: 45
     env:
-      CRATES: -p engine -p browser-core -p mobile-core -p app -p ui -p sync -p ai -p platform
+      # An engine update is released without a person starting it, so it still tests today's app.
+      CRATES: -p engine -p browser-core -p mobile-core -p sync -p ai -p platform ${{ needs.changes.outputs.engine-update == 'true' && '-p app -p ui' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -136,14 +139,16 @@ jobs:
           scripts/fetch-ninja.sh "$RUNNER_TEMP/ninja"
           export PATH="$RUNNER_TEMP/ninja:$PATH"
           cef="$(scripts/fetch-cef.sh)"
-          CEF_PATH="$cef" cargo clippy -p app -p engine -p chromium-helper --features app/chromium,chromium-helper/chromium --all-targets --locked -- -D warnings
+          CEF_PATH="$cef" cargo clippy -p engine -p chromium-helper ${{ needs.changes.outputs.engine-update == 'true' && '-p app --features app/chromium' || '' }} --features engine/chromium,chromium-helper/chromium --all-targets --locked -- -D warnings
           CEF_PATH="$cef" cargo test -p engine --features chromium --locked
 
-  windows:
+  core-windows:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.shared != 'false' }}
     runs-on: windows-2025
     timeout-minutes: 60
+    env:
+      EXCLUDE: ${{ needs.changes.outputs.engine-update != 'true' && '--exclude app --exclude app-dll --exclude ui' || '' }}
     defaults:
       run:
         shell: bash
@@ -161,10 +166,10 @@ jobs:
           cache-directories: target/cef/downloads
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: echo "CEF_PATH=$(cygpath -w "$(scripts/fetch-cef.sh windows64)")" >> "$GITHUB_ENV"
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo test --workspace --locked
-      # Links tarn.dll, whose delay-load flags apply only to the real cdylib.
-      - run: cargo build --locked -p app-dll
+      - run: cargo clippy --workspace $EXCLUDE --all-targets --locked -- -D warnings
+      - run: cargo test --workspace $EXCLUDE --locked
+      - if: needs.changes.outputs.engine-update == 'true'
+        run: cargo build --locked -p app-dll
       - run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/sign-windows.test.ps1
       - run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-script.test.ps1
       - run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/set-exe-icon.test.ps1
@@ -172,7 +177,7 @@ jobs:
   # The Rune shell (desktop/), a workspace of its own on the shared crates.
   desktop-macos:
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.shared != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.desktop != 'false' }}
     runs-on: macos-15
     timeout-minutes: 90
     env:
@@ -186,9 +191,19 @@ jobs:
         with:
           toolchain: "1.99.1"
           components: clippy
+      # Cargo rebuilds a path dependency whose files are newer than its cached build, as every checkout's
+      # are. Rune's get one fixed time, and its content is part of the cache key instead. Without a revision
+      # of its own, Rune would build in the commit and compile again for each.
+      - id: rune
+        run: |
+          tree="$(git rev-parse HEAD:vendor/rune)"
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
+          echo "RUNE_BUILD_REV=$tree" >> "$GITHUB_ENV"
+          find vendor/rune -exec touch -h -t 200001010000 {} +
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: desktop
+          key: ${{ steps.rune.outputs.tree }}
           # scripts/fetch-cef.sh checks the cached archive's SHA-256 against packaging/cef.lock.
           cache-directories: target/cef/downloads
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -203,9 +218,14 @@ jobs:
 
   desktop-windows:
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.shared != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.desktop != 'false' }}
     runs-on: windows-2025
     timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        # Side by side: the DLL builds Rune without its test support, the tests with it.
+        task: [build, test]
     defaults:
       run:
         shell: bash
@@ -217,24 +237,34 @@ jobs:
         with:
           toolchain: "1.99.1"
           components: clippy
+      - id: rune
+        run: |
+          tree="$(git rev-parse HEAD:vendor/rune)"
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
+          echo "RUNE_BUILD_REV=$tree" >> "$GITHUB_ENV"
+          find vendor/rune -exec touch -h -t 200001010000 {} +
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: desktop
+          key: ${{ matrix.task }}-${{ steps.rune.outputs.tree }}
           # scripts/fetch-cef.sh checks the cached archive's SHA-256 against packaging/cef.lock.
           cache-directories: target/cef/downloads
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: echo "CEF_PATH=$(cygpath -w "$(scripts/fetch-cef.sh windows64)")" >> "$GITHUB_ENV"
-      - run: cargo clippy -p tarn-desktop -p tarn-desktop-dll --all-targets --locked -- -D warnings
+      - if: matrix.task == 'build'
+        run: cargo clippy -p tarn-desktop -p tarn-desktop-dll --all-targets --locked -- -D warnings
         working-directory: desktop
-      - run: cargo test -p tarn-desktop --locked
+      - if: matrix.task == 'test'
+        run: cargo test -p tarn-desktop --locked
         working-directory: desktop
       # Links tarn.dll, whose delay-load flags apply only to the real cdylib.
-      - run: cargo build -p tarn-desktop-dll --locked
+      - if: matrix.task == 'build'
+        run: cargo build -p tarn-desktop-dll --locked
         working-directory: desktop
 
   desktop-linux:
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.linux != 'false' }}
+    if: ${{ !cancelled() && (needs.changes.outputs.linux != 'false' || needs.changes.outputs.desktop != 'false') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     container: fedora:43@sha256:f01112b9a1f1d0504ad962d9adfa401425033f8ab067e0a821904ebdde5b8ca5
@@ -251,15 +281,22 @@ jobs:
         with:
           toolchain: "1.99.1"
           components: clippy, rustfmt
+      - id: rune
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          tree="$(git rev-parse HEAD:vendor/rune)"
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
+          echo "RUNE_BUILD_REV=$tree" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: desktop
+          key: ${{ steps.rune.outputs.tree }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # Rune's Vulkan shaders are built from their sources here; the tables that name their hashes are not to change.
       - run: |
           vendor/rune/scripts/precompile-spv-shaders.sh
-          git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git diff --exit-code -- vendor/rune
+          find vendor/rune -exec touch -h -t 200001010000 {} +
       - run: cargo clippy -p tarn-desktop -p tarn-page-display --all-targets --locked -- -D warnings
         working-directory: desktop
       - run: |
@@ -285,17 +322,16 @@ jobs:
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
 
+  # The SwiftUI app over the shared core, unsigned: Xcode builds the core itself (mobile/ios/rust.sh).
   ios:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.mobile != 'false' }}
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 60
-    defaults:
-      run:
-        working-directory: mobile
     env:
-      NSH_RELEASE: https://github.com/longbridge/nsh/releases/download/v0.11.0
-      NSH_SHA256: 0a226c02f5fed9f2259394f8aabd0ffb5bbdbdf226711ea4be429639ca91761c
+      # The Xcode release.yml builds the app with; macos-26 defaults to a later one.
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+      CRATES: -p tarn-mobile-ios -p tarn-mobile-android
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -308,46 +344,14 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: mobile -> target
-          # nsh builds the apps as its own generated workspace into mobile/app/target; a workspace
-          # entry would prune that workspace's crates before saving.
-          cache-directories: mobile/app/target
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo clippy --all-targets --locked -- -D warnings
-      - run: cargo test --locked
+      - run: cargo clippy $CRATES --all-targets --locked -- -D warnings
+        working-directory: mobile
+      - run: cargo test $CRATES --locked
+        working-directory: mobile
       - name: iOS simulator
-        run: cargo clippy --target aarch64-apple-ios-sim --all-targets --locked -- -D warnings
-      - name: iOS device build
-        # Links the app as release.yml does, which clippy for the simulator does not.
-        working-directory: mobile/app
-        env:
-          IPHONEOS_DEPLOYMENT_TARGET: "17.0"
-        run: |
-          curl -fsSL -o "$RUNNER_TEMP/nsh.tar.gz" "$NSH_RELEASE/nsh-macos-arm64.tar.gz"
-          echo "$NSH_SHA256  $RUNNER_TEMP/nsh.tar.gz" | shasum -a 256 -c -
-          tar -xzf "$RUNNER_TEMP/nsh.tar.gz" -C "$RUNNER_TEMP"
-          PATH="$RUNNER_TEMP/nsh/bin:$PATH" nsh package --target ios -o "$RUNNER_TEMP/ios"
-
-  # The SwiftUI app over the same core, unsigned: Xcode builds the core itself (mobile/ios/rust.sh).
-  ios-native:
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.mobile != 'false' }}
-    runs-on: macos-26
-    timeout-minutes: 60
-    env:
-      # The Xcode release.yml builds the app with; macos-26 defaults to a later one.
-      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-        with:
-          toolchain: "1.99.1"
-          targets: aarch64-apple-ios
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: mobile -> target
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+        run: cargo clippy $CRATES --target aarch64-apple-ios-sim --all-targets --locked -- -D warnings
+        working-directory: mobile
       - run: >-
           xcodebuild build -quiet -project mobile/ios/Tarn.xcodeproj -scheme Tarn -configuration Release
           -destination generic/platform=iOS -derivedDataPath "$RUNNER_TEMP/ios" CODE_SIGNING_ALLOWED=NO
@@ -388,7 +392,7 @@ jobs:
           android/build.sh
           android/gradle.sh --quiet testDebugUnitTest assembleDebugAndroidTest
 
-  linux:
+  webkit-linux:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.linux != 'false' }}
     runs-on: ubuntu-24.04
@@ -409,16 +413,31 @@ jobs:
         with:
           workspaces: linux
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo clippy -p tarn-webkit --all-targets --locked -- -D warnings
         working-directory: linux
-      - run: cargo test --locked
+      - run: cargo test -p tarn-webkit --locked
         working-directory: linux
       - name: WebKitGTK display tests (Xvfb)
         run: linux/scripts/display-tests.sh
 
+  # The names main requires, each for all of a desktop client's checks. always(): were it skipped, it would count as passed.
+  desktop:
+    needs: [changes, core-macos, desktop-macos, core-windows, desktop-windows, webkit-linux, desktop-linux]
+    if: always()
+    name: ${{ matrix.client }}
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        client: [macos, windows, linux]
+    env:
+      RESULTS: ${{ join(needs.*.result, ' ') }}
+    steps:
+      - run: '[[ ! "$RESULTS" =~ failure|cancelled ]] || { echo "$RESULTS" >&2; exit 1; }'
+        shell: bash
+
   flatpak:
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.linux != 'false' }}
+    if: ${{ !cancelled() && (needs.changes.outputs.linux != 'false' || needs.changes.outputs.desktop != 'false') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     container:
