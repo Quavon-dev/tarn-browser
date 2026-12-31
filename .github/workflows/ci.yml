@@ -418,6 +418,8 @@ jobs:
       - run: cargo test -p tarn-webkit --locked
         working-directory: linux
       - name: WebKitGTK display tests (Xvfb)
+        env:
+          TARN_TEST_PACKAGE: tarn-webkit
         run: linux/scripts/display-tests.sh
 
   # The names main requires, each for all of a desktop client's checks. always(): were it skipped, it would count as passed.

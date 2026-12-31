@@ -1046,7 +1046,7 @@ Not run in this pass: `Medium_Phone_API_36.1` (the emulator had 344 MB free and 
 *Status M4:*
 - **CI** (`.github/workflows/ci.yml`): job `ios` on `macos-26` runs `cargo clippy --all-targets` and
   `cargo test` on the `mobile/` crates the native apps use, `cargo clippy --target aarch64-apple-ios-sim
-  --all-targets` and the unsigned Xcode build of the SwiftUI app; the shell in `mobile/app` is built and tested only by hand and by a release that ships it; job `android` on `ubuntu-24.04`, in parallel, runs `cargo clippy --target
+  --all-targets` and the unsigned Xcode build of the SwiftUI app; the shell in `mobile/app` is built by hand and by a release that ships it, and tested only by hand; job `android` on `ubuntu-24.04`, in parallel, runs `cargo clippy --target
   aarch64-linux-android` with the runner's NDK (`$ANDROID_NDK_HOME`, API 28 clang; lib and bin targets
   only, because `nsh-testing`'s QuickJS bindings do not build for Android), the arm64-only debug APK
   (`android/build.sh` with nsh 0.11.0's Linux CLI from its release archive, SHA-256 checked) and the
