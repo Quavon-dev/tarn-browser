@@ -305,7 +305,8 @@ impl State {
                 }
                 true
             }
-            None => false,
+            // A swipe whose first small steps nobody takes is not offered again.
+            None => w.phase == GesturePhase::Moved && self.tools.swipe.pan.undecided(),
         }
     }
 
@@ -317,8 +318,8 @@ impl State {
         if w.phase == GesturePhase::Began {
             self.tools.swipe.bar = Swipe::natural(crate::native::natural_scrolling());
         }
-        // A swipe whose first small steps nobody takes is not offered again.
-        let Some(step) = self.tools.swipe.bar.touch(phase(w), w.dx * WAY, w.dy * WAY) else { return w.dx.abs() > w.dy.abs() };
+        // Nothing scrolls here, and a swipe whose first small steps nobody takes is not offered again.
+        let Some(step) = self.tools.swipe.bar.touch(phase(w), w.dx * WAY, w.dy * WAY) else { return w.phase == GesturePhase::Moved };
         let keys = if self.layout == Layout::Sidebar { self.model.visible_tab_order() } else { browser_core::sidebar::deck(&self.model) };
         let at = keys.iter().position(|k| Some(*k) == self.model.active);
         let next = at.and_then(|at| if step == Step::Next { at.checked_add(1) } else { at.checked_sub(1) });

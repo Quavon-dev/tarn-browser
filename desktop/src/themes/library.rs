@@ -216,7 +216,7 @@ impl State {
         };
         let options = FileDialogOptions { title: title.into(), filters: vec![("CSS".into(), vec!["css".into()])], ..Default::default() };
         tx.open_file(options, move |s: &mut State, picked, _| {
-            if let Ok(Some(path)) = picked {
+            if let Some(path) = s.picked_file(picked) {
                 s.add_css(kind, library::read_file(&path));
                 s.open_settings(Section::Themes);
             }
@@ -238,7 +238,7 @@ impl State {
         let name: String = name.chars().map(|c| if c.is_alphanumeric() || c == ' ' || c == '-' { c } else { '_' }).collect();
         let options = FileDialogOptions { title: "Save Theme".into(), file_name: Some(format!("{}.css", name.trim())), ..Default::default() };
         tx.save_file(options, move |s: &mut State, picked, _| {
-            let Ok(Some(path)) = picked else { return };
+            let Some(path) = s.picked_file(picked) else { return };
             s.report(std::fs::write(&path, &css).map_err(|e| format!("The theme could not be saved: {e}")), "Saved.");
         });
     }

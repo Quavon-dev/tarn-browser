@@ -3283,11 +3283,12 @@ fn a_swipe_in_small_steps_over_the_address_shows_the_tab_beside_it() {
         });
         let (from, at) = (rt.state.model.active, centre(&rt, "field"));
         let mut swipe = |dx: f32| {
-            let steps = std::iter::once((rune::GesturePhase::Began, 0.0))
-                .chain([(rune::GesturePhase::Moved, dx / crate::swipe::WAY); 10])
-                .chain([(rune::GesturePhase::Ended, 0.0)]);
-            for (phase, dx) in steps {
-                rt.wheel_event(rune::WheelEvent::new(dx, 0.0).at(at.0, at.1).phase(phase).precise(true));
+            let steps = std::iter::once((rune::GesturePhase::Began, 0.0, 0.0))
+                .chain([(rune::GesturePhase::Moved, 0.0, 1.0 / crate::swipe::WAY)])
+                .chain([(rune::GesturePhase::Moved, dx / crate::swipe::WAY, 0.0); 10])
+                .chain([(rune::GesturePhase::Ended, 0.0, 0.0)]);
+            for (phase, dx, dy) in steps {
+                rt.wheel_event(rune::WheelEvent::new(dx, dy).at(at.0, at.1).phase(phase).precise(true));
                 rt.frame(1.0 / 60.0);
             }
             settle(&mut rt);
@@ -3296,6 +3297,59 @@ fn a_swipe_in_small_steps_over_the_address_shows_the_tab_beside_it() {
         assert_ne!(swipe(-10.0), from, "{layout:?}");
         assert_eq!(swipe(10.0), from, "{layout:?}: and back");
     }
+}
+
+#[test]
+fn a_swipe_that_starts_slowly_over_the_sidebar_shows_the_space_beside_it() {
+    let mut rt = window(|s| {
+        s.new_space();
+        s.switch_space(0);
+    });
+    let ([x, y, w, h], _) = rt.presented("sidebar").unwrap();
+    let at = (x + w / 2.0, y + h * 0.7);
+    rt.pointer_move(at.0, at.1);
+    let way = if crate::native::natural_scrolling() { -1.0 } else { 1.0 } / crate::swipe::WAY;
+    let mut swipe = |towards: f32, first: (f32, f32)| {
+        let steps = std::iter::once((rune::GesturePhase::Began, 0.0, 0.0))
+            .chain([(rune::GesturePhase::Moved, first.0, first.1)])
+            .chain([(rune::GesturePhase::Moved, 3.0, 0.0); 50])
+            .chain([(rune::GesturePhase::Ended, 0.0, 0.0)]);
+        for (phase, dx, dy) in steps {
+            rt.wheel_event(rune::WheelEvent::new(dx * towards * way, dy * way).at(at.0, at.1).phase(phase).precise(true));
+            rt.frame(1.0 / 60.0);
+        }
+        settle(&mut rt);
+        rt.state.model.space_ix
+    };
+    for first in [(1.0, 0.0), (0.0, 1.0), (1.0, 1.0)] {
+        assert_eq!(swipe(1.0, first), 1, "{first:?}");
+        assert_eq!(swipe(-1.0, first), 0, "{first:?}: and back");
+    }
+}
+
+#[test]
+fn a_slow_scroll_over_the_sidebar_still_moves_its_list() {
+    let mut rt = window(|s| {
+        for i in 0..60 {
+            s.new_tab(&format!("https://many.test/{i}"));
+        }
+    });
+    settle(&mut rt);
+    let list = format!("lists-{}", rt.state.space());
+    let ([x, y, w, h], _) = rt.presented("sidebar").unwrap();
+    let at = (x + w / 2.0, y + h * 0.7);
+    rt.pointer_move(at.0, at.1);
+    let mut scroll = |dy: f32| {
+        let steps = std::iter::once((rune::GesturePhase::Began, 0.0)).chain([(rune::GesturePhase::Moved, dy); 40]).chain([(rune::GesturePhase::Ended, 0.0)]);
+        for (phase, dy) in steps {
+            rt.wheel_event(rune::WheelEvent::new(0.0, dy / crate::swipe::WAY).at(at.0, at.1).phase(phase).precise(true));
+            rt.frame(1.0 / 60.0);
+        }
+        settle(&mut rt);
+        rt.presented(&list).unwrap().0[1]
+    };
+    let (up, down) = (scroll(-1.0), scroll(1.0));
+    assert!((up - down).abs() >= 36.0, "from {up} to {down}");
 }
 
 #[test]
@@ -3602,7 +3656,8 @@ fn the_site_card_draws_only_what_its_glass_was_checked_for() {
             s.core.disk.create_space(owner, "Other", "").unwrap();
             s.model.reload_space(&s.core);
             s.pause_site("www.youtube.com", true);
-            s.icons.insert((s.model.profile().unwrap(), "youtube.com".into()), rune::Pixels::from_rgba(1, 1, vec![255; 4]));
+            let key = s.model.active.unwrap();
+            s.set_icon(key, "youtube.com", &engine::favicon::png_from_premultiplied(1, 1, vec![255; 4]).unwrap());
             s.sync();
         }),
         ("style sheet", |s| {
@@ -5197,6 +5252,15 @@ fn a_file_field_opens_one_dialog_and_gets_only_what_the_user_picked() {
     rt.resolve_file_dialog(None).unwrap();
     settle(&mut rt);
     assert_eq!((left.borrow().as_slice(), rt.state.toast.is_some()), ([Vec::new()].as_slice(), false), "a cancel says nothing");
+}
+
+#[test]
+fn a_file_dialog_that_cannot_ask_says_so_and_a_cancel_says_nothing() {
+    let mut rt = window(|_| ());
+    let mut pick = |picked| (rt.state.picked_file(picked), rt.state.toast.take().is_some());
+    assert_eq!(pick(Ok(Some("/tmp/a".into()))), (Some("/tmp/a".into()), false));
+    assert_eq!(pick(Ok(None)), (None, false));
+    assert_eq!(pick(Err(rune::FileDialogError("no portal".into()))), (None, true));
 }
 
 #[test]

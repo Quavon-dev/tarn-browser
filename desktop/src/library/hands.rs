@@ -74,11 +74,11 @@ fn card(s: &State, url: Option<&str>, at: usize, spread: bool, room: f32, p: &Pa
     let host = url.and_then(browser_core::command::host_of);
     let icon = host.as_deref().and_then(|host| s.host_icon(host));
     let letter = host.as_deref().filter(|_| icon.is_none()).and_then(letter_tile).map(|(letter, colour)| (letter, colour << 8 | 0xff));
-    let own = icon.and_then(|px| px.with_rgba(|_, _, rgba| tone(rgba)).flatten()).or(letter.map(|(_, colour)| colour));
+    let own = icon.as_ref().and_then(|px| px.with_rgba(|_, _, rgba| tone(rgba)).flatten()).or(letter.map(|(_, colour)| colour));
     let own = own.filter(|_| !s.outlined(s.drawn_dark.get()));
     let [fill, edge] = super::easel::card(s);
     let ring = if own.is_some() { Color::WHITE.alpha(0.3) } else { edge };
-    let mark = match (icon, letter) {
+    let mark = match (&icon, letter) {
         (Some(px), _) => el().size(side * 0.52, side * 0.52).pixels_fit(px, rune::SurfaceFit::Fit),
         (_, Some((letter, _))) => text(letter.to_string()).font(TextStyle::new(side * 0.44, 700.0)).color(Color::WHITE),
         _ => glyph("globe", side * 0.45, p.ink_muted),

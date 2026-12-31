@@ -282,7 +282,7 @@ impl Browser {
     }
 
     pub(crate) fn site_image(&self, url: &str) -> Option<Image> {
-        Some(self.favicon(url).map_or(Image::Symbol("globe"), |icon| Image::Png(icon.bytes().to_vec())))
+        Some(self.favicon(url).map_or(Image::Symbol("globe"), |icon| Image::Png(icon.bytes().into())))
     }
 
     pub(crate) fn dynamic_menus(&self) -> Dynamic {

@@ -280,7 +280,7 @@ pub fn settings(s: &State, p: &Palette) -> Vec<El> {
     }
     folders = folders.child(pill("sync-folder", "Choose…", true, p, |_, tx| {
         tx.open_folder(FileDialogOptions { title: "Sync Here".into(), ..Default::default() }, |s: &mut State, picked, _| {
-            if let Ok(Some(path)) = picked {
+            if let Some(path) = s.picked_file(picked) {
                 s.folder_sync.folder = Some(path);
             }
         });

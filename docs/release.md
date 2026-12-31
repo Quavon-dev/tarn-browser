@@ -420,9 +420,8 @@ App Review and Play production the same way. A release published before those fi
 starts no store job, and attaching them later does not either: a maintainer then runs
 `gh workflow run mobile-store.yml --ref main -f tag=vX.Y.Z -f platform=both`. After a nightly build,
 `nightly.yml`'s `mobile-store` job, which holds only `actions: write` and `contents: read`,
-dispatches it with `tag=nightly` when the published nightly carries the version that run built and
-the run is in its first attempt; no store credential
-reaches `nightly.yml` or its builds. macOS-only releases never start store uploads. Publishing a stable release therefore puts it in
+dispatches it with `tag=nightly` when the published nightly carries the version that run built; no
+store credential reaches `nightly.yml` or its builds. macOS-only releases never start store uploads. Publishing a stable release therefore puts it in
 review on both stores without a further step (`AGENTS.md`, "Store releases"); the store listing,
 screenshots and App Review information are kept up to date by hand in each console.
 
@@ -450,9 +449,11 @@ which then needs the next release. Each tag has its own concurrency group. The s
 need no reviewer's approval, so nightly store uploads run on their own after each nightly and a
 release's store upload starts once the approved release is published. `nightly.yml` refuses a
 full re-run, because the run number is the nightly's build number and a re-run could pair it with a
-newer `main`; a re-run of only its failed build jobs publishes the nightly without a store upload,
-which the next nightly makes only once `main` or the highest release changes; start the workflow
-again for an upload sooner. When its `find` job failed, start the workflow again. `find` builds
+newer `main`; a re-run of only its failed jobs keeps the commit and version `find` chose, so it
+publishes the nightly and starts its store upload; when a newer nightly has been published since,
+that one stays and nothing is uploaded.
+Do not re-run a `mobile-store` job that succeeded: it would start a second upload of the same build
+number, which the stores refuse. When its `find` job failed, start the workflow again. `find` builds
 the commit its run started from, as the attestation names that one. A scheduled run skips a commit
 older than the one the `nightly` tag names and a manual run fails on it; a manual run may rebuild the
 nightly's own commit under a new run number. The dispatch passes the nightly's version, and both

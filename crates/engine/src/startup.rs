@@ -45,6 +45,20 @@ pub fn mark(step: &'static str) {
     }
 }
 
+/// Connects to the window server on another thread while the profile is read; the first view waits
+/// for that connection.
+pub fn reach_screen() {
+    #[cfg(target_os = "macos")]
+    std::thread::spawn(|| {
+        #[link(name = "CoreGraphics", kind = "framework")]
+        // SAFETY: declared as in CGDirectDisplay.h; it takes nothing and may run on any thread.
+        unsafe extern "C" {
+            safe fn CGMainDisplayID() -> u32;
+        }
+        CGMainDisplayID()
+    });
+}
+
 static FRAMES: LazyLock<bool> = LazyLock::new(|| enabled(std::env::var_os("TARN_FRAME_TRACE")));
 
 /// `tarn-frame <section> <µs>`: a fixed name and a number only.

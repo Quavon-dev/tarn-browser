@@ -492,6 +492,7 @@ impl State {
 
     pub fn clear_history(&mut self, range: HistoryRange) {
         let Some((private, profile)) = self.model.profile() else { return };
+        let open = self.read_open_icons((private, profile));
         if core_library::clear_history(self.core.store(private), profile, range, now()).is_err() {
             return self.show_toast("The history could not be cleared");
         }
@@ -502,6 +503,7 @@ impl State {
             // the user meant to clear.
             s.model.closed_tabs.clear_profile(private, profile);
         });
+        self.keep_icons((private, profile), open);
         self.save_recent();
         self.show_toast("History cleared");
     }

@@ -242,7 +242,7 @@ impl State {
         }
         let options = FileDialogOptions { title: "Export Notes".into(), file_name: Some(notes::EXPORT_NAME.into()), ..Default::default() };
         tx.save_file(options, move |s: &mut State, picked, _| {
-            let Ok(Some(path)) = picked else { return };
+            let Some(path) = s.picked_file(picked) else { return };
             match std::fs::write(&path, &all) {
                 Ok(()) => s.offer("Notes exported", "Show", move |_, _| crate::native::reveal_in_finder(&path)),
                 Err(e) => s.show_toast(format!("The notes could not be saved: {e}")),
