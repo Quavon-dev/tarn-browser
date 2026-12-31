@@ -465,6 +465,7 @@ pub fn run() {
         .on_open_files(state::incoming::open_files)
         .color_scheme(ColorScheme::System)
         .titlebar(design::titlebar())
+        .font_smoothing(design::FONT_SMOOTHING)
         .window_options(WindowOptions::default().transparent(views::GLASS))
         .keymap(keys::Bindings::default().keymap())
         // The other windows take it from here.

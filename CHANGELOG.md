@@ -463,6 +463,8 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
+- Letters in the Rune desktop preview on Windows and Linux are no longer drawn too tall for their width,
+  which made the whole app look squeezed. The landscape of the first start reaches the right edge.
 - The Rune desktop preview no longer freezes for seconds at the start, when you switch tabs or open a page
   with a long history.
 - The Rune desktop preview says so when the system's file dialog is missing or does not work, as on a
