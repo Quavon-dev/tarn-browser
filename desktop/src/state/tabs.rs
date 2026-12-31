@@ -150,8 +150,7 @@ impl State {
         let burned = self.model.burner_profile();
         self.forget_transfers(|p| Some(p) == burned);
         if let Some(profile) = self.model.burn(&self.core) {
-            self.icons.retain(|(p, _), _| *p != (true, profile));
-            self.icons_loaded.retain(|p| *p != (true, profile));
+            self.forget_icons(|p| p == (true, profile));
             self.history.take();
         }
     }

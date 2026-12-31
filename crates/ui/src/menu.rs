@@ -93,7 +93,7 @@ mod windows {
                 Item::Action { title, key, checked, enabled, image, value } => {
                     values.push(Some(value));
                     let (image, dot) = match image {
-                        Some(engine::menu::Image::Png(png)) => (Some(Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, png))), None),
+                        Some(engine::menu::Image::Png(png)) => (Some(Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, png.to_vec()))), None),
                         Some(engine::menu::Image::Dot(rgb)) => (None, Some(rgb)),
                         _ => (None, None),
                     };

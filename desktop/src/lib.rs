@@ -168,6 +168,7 @@ pub fn run() {
         Ok(kept) => kept,
         Err(detail) => return engine::alert(browser_core::container::MOVE_FAILED, &detail),
     };
+    engine::startup::reach_screen();
     // Opened before the window, which stands where the last run left it.
     let state = State::launch(kept);
     let place = state.last_place();

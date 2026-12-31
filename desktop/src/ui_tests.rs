@@ -3602,7 +3602,8 @@ fn the_site_card_draws_only_what_its_glass_was_checked_for() {
             s.core.disk.create_space(owner, "Other", "").unwrap();
             s.model.reload_space(&s.core);
             s.pause_site("www.youtube.com", true);
-            s.icons.insert((s.model.profile().unwrap(), "youtube.com".into()), rune::Pixels::from_rgba(1, 1, vec![255; 4]));
+            let key = s.model.active.unwrap();
+            s.set_icon(key, "youtube.com", &engine::favicon::png_from_premultiplied(1, 1, vec![255; 4]).unwrap());
             s.sync();
         }),
         ("style sheet", |s| {

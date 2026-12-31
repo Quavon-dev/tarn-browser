@@ -2782,7 +2782,7 @@ mod tests {
         let png = engine::favicon::png_from_premultiplied(1, 1, vec![0, 0, 0, 255]).unwrap();
         s.set_icon(key, "a.test", &png);
         let private = s.profile_of(key).unwrap();
-        assert!(private.0 && s.icons.contains_key(&(private, "a.test".into())));
+        assert!(private.0 && s.icons.borrow().contains_key(&(private, "a.test".into())));
         for id in [profile, private.1] {
             assert!(s.core.disk.favicons(id).unwrap().is_empty());
         }

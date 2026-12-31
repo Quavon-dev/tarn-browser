@@ -504,8 +504,8 @@ impl State {
     }
 
     /// The icon of `APPS[ix]`: the installed app's, else the one the profile has of its site.
-    pub fn setup_app_icon(&self, ix: usize) -> Option<&Pixels> {
-        let installed = self.setup.as_ref()?.app_icon(ix).map(|i| &i.pixels);
+    pub fn setup_app_icon(&self, ix: usize) -> Option<Pixels> {
+        let installed = self.setup.as_ref()?.app_icon(ix).map(|i| i.pixels.clone());
         installed.or_else(|| self.host_icon(url::Url::parse(APPS[ix].1).ok()?.host_str()?))
     }
 
@@ -524,8 +524,7 @@ impl State {
                 self.core.disk.seed_favicon(profile, &host, &png).ok();
             }
         }
-        self.icons.retain(|(p, _), _| *p != (false, profile));
-        self.icons_loaded.retain(|p| *p != (false, profile));
+        self.forget_icons(|p| p == (false, profile));
     }
 
     /// The frame around the page; none is this design's own.

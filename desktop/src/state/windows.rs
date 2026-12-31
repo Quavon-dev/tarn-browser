@@ -648,8 +648,7 @@ impl State {
         for profile in core.store(true).profiles().unwrap_or_default() {
             core.store(true).delete_profile(profile.id).ok();
         }
-        self.icons.retain(|((private, _), _), _| !*private);
-        self.icons_loaded.retain(|(private, _)| !*private);
+        self.forget_icons(|(private, _)| private);
         self.history.take();
         self.tools.face.take();
         self.forget_private_offers();
@@ -893,6 +892,25 @@ mod tests {
         assert!(s.model.closed_tabs.is_empty(), "nothing to reopen in the other window");
         s.save_recent();
         assert!(!kept(&s), "and nothing it writes back");
+    }
+
+    #[test]
+    fn icons_are_read_as_they_are_shown_and_cleared_history_leaves_only_those_of_open_tabs() {
+        let mut s = fresh();
+        let profile = s.model.profile().unwrap();
+        let png = engine::favicon::png_from_premultiplied(1, 1, vec![255; 4]).unwrap();
+        for host in ["a.test", "b.test"] {
+            s.core.disk.set_favicon(profile.1, host, &png).unwrap();
+        }
+        s.forget_icons(|_| true);
+        let a = tab(&mut s, "a.test");
+        s.sync();
+        let read = |s: &State| s.icons.borrow().keys().map(|(_, host)| host.clone()).collect::<Vec<_>>();
+        assert!(s.tab(a).unwrap().icon.is_some());
+        assert_eq!(read(&s), ["a.test"], "the other site's icon is not read before it is shown");
+        s.clear_history(browser_core::library::HistoryRange::All);
+        s.sync();
+        assert!(s.tab(a).unwrap().icon.is_some() && s.host_icon("b.test").is_none());
     }
 
     #[test]

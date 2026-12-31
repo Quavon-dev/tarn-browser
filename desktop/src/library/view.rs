@@ -198,8 +198,7 @@ pub fn row_key(s: &State, i: usize) -> String {
 /// The site's stored icon, else the sign for what the row is.
 pub fn mark_icon(s: &State, url: &str, fallback: &'static str, p: &Palette) -> El {
     let host = browser_core::command::host_of(url).unwrap_or_default();
-    let icon = s.model.profile().and_then(|pr| s.icons.get(&(pr, host.trim_start_matches("www.").to_owned())).or_else(|| s.icons.get(&(pr, host.clone()))));
-    match icon {
+    match &s.host_icon(&host) {
         Some(px) => el().size(size::FAVICON, size::FAVICON).radius(3.0).pixels_fit(px, rune::SurfaceFit::Fit),
         None => el().size(size::FAVICON, size::FAVICON).center().child(glyph(fallback, 14.0, p.ink_faint)),
     }
@@ -214,7 +213,7 @@ pub fn glyph_tile(icon: &'static str, side: f32, p: &Palette) -> El {
 pub fn site_tile(s: &State, url: &str, fallback: &'static str, side: f32, p: &Palette) -> El {
     let host = browser_core::command::host_of(url).unwrap_or_default();
     let tile = el().size(side, side).radius(side * 0.3).center();
-    if let Some(px) = s.host_icon(&host) {
+    if let Some(px) = &s.host_icon(&host) {
         let inner = (side * 0.62).round();
         return tile.fill(Color::WHITE).border(0.5, p.line).child(el().size(inner, inner).radius(3.0).pixels_fit(px, rune::SurfaceFit::Fit));
     }

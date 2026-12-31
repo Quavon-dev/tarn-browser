@@ -4,6 +4,8 @@
 //! The menu bar: every command in the menu it belongs to, named, checked and greyed as things
 //! stand, with the spaces, bookmarks, visits, closed tabs and profiles there are.
 
+#[cfg(target_os = "macos")]
+use std::collections::BTreeSet;
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
@@ -26,12 +28,17 @@ use crate::state::windows::Start;
 use crate::state::{Layout, State};
 
 type Item = MenuItem<State>;
+/// A profile and a host.
+pub type Site = ((bool, Id), String);
 
 /// How often what the menu bar shows is compared with what there is.
 const CHECK: Duration = Duration::from_millis(250);
 /// Rune puts a new menu bar in place in a later turn, so its pictures are set until it surely is.
 #[cfg(target_os = "macos")]
 const SETTLE: Duration = Duration::from_millis(300);
+/// How much of a turn reading icons may take.
+#[cfg(target_os = "macos")]
+const TURN: Duration = Duration::from_millis(4);
 
 /// What Close Tab is called for a pinned tab.
 pub const UNLOAD: &str = "Unload Tab";
@@ -369,14 +376,17 @@ pub struct Shown {
     signature: u64,
     #[cfg(target_os = "macos")]
     pictures: Option<Pictures>,
+    /// The sites' icons the menu bar has shown, for the next one.
+    pub icons: HashMap<Site, Arc<[u8]>>,
 }
 
-/// The marks of each menu and the sites' icons, until Rune's new menu bar has them.
+/// The marks of each menu, until Rune's new menu bar has them.
 #[cfg(target_os = "macos")]
 struct Pictures {
-    since: Instant,
+    since: Option<Instant>,
+    set: Option<Instant>,
+    unread: BTreeSet<Site>,
     marks: Vec<(String, Vec<Mark>)>,
-    icons: HashMap<String, Vec<u8>>,
 }
 
 pub struct Bar<'a> {
@@ -620,7 +630,7 @@ impl<'a> Bar<'a> {
             (item.item_id(), item.title(), item.is_enabled(), item.checked_state(), item.is_keys_first()).hash(hash);
             item.key_equivalent_shortcut().map(Shortcut::to_string).hash(hash);
             if let Some(picture) = bar.pictures.get(item.item_id()) {
-                let known = matches!(picture, Picture::Site(host) if bar.s.host_icon(host).is_some());
+                let known = matches!(picture, Picture::Site(host) if bar.s.model.profile().is_some_and(|p| bar.s.icon_host(p, host).is_some()));
                 (picture, known).hash(hash);
             }
             let inside = item.children().unwrap_or_default();
@@ -756,8 +766,39 @@ pub fn refresh(s: &mut State) {
 
 #[cfg(target_os = "macos")]
 fn show_pictures(s: &mut State, marks: Vec<(String, Vec<Mark>)>) {
-    let icons = s.model.profile().and_then(|(private, id)| s.core.store(private).favicons(id).ok()).unwrap_or_default();
-    s.menubar.pictures = Some(Pictures { since: Instant::now(), marks, icons: icons.into_iter().collect() });
+    let profile = s.model.profile();
+    let sites = marks.iter().flat_map(|(_, marks)| marks).filter_map(|m| match &m.picture {
+        Some(Picture::Site(host)) => Some((profile?, s.icon_host(profile?, host)?.to_owned())),
+        _ => None,
+    });
+    let unread = sites.filter(|site| !s.menubar.icons.contains_key(site)).collect();
+    s.menubar.pictures = Some(Pictures { since: None, set: None, marks, unread });
+}
+
+/// Reads the icons the menu bar lacks, a little in each turn, and gives them to its entries.
+#[cfg(target_os = "macos")]
+fn poll_pictures(s: &mut State, tx: &mut Tx) {
+    let Some(mut shown) = s.menubar.pictures.take() else { return };
+    let turn = Instant::now();
+    while turn.elapsed() < TURN
+        && let Some(site) = shown.unread.pop_first()
+    {
+        if let Ok(Some(png)) = s.core.store(site.0.0).favicon(site.0.1, &site.1) {
+            s.menubar.icons.insert(site, png.into());
+        }
+    }
+    if !shown.unread.is_empty() {
+        tx.wake_after(TURN * 4);
+    } else if shown.set.is_none_or(|at| at.elapsed() >= SETTLE / 3) {
+        crate::native::picture_menus(&shown.marks, |host| {
+            let profile = s.model.profile()?;
+            s.menubar.icons.get(&(profile, s.icon_host(profile, host)?.to_owned())).cloned()
+        });
+        shown.set = Some(turn);
+        shown.since.get_or_insert(turn);
+        tx.wake_after(SETTLE / 3);
+    }
+    s.menubar.pictures = shown.since.is_none_or(|at| at.elapsed() < SETTLE).then_some(shown);
 }
 
 /// Each frame of the window used last: the menu bar follows within `CHECK`.
@@ -767,17 +808,16 @@ pub fn poll(s: &mut State, tx: &mut Tx) {
     }
     match s.menubar.checked.and_then(|at| CHECK.checked_sub(at.elapsed())) {
         Some(rest) => tx.wake_after_key(crate::Wake::MenuBar.key(), rest),
-        None => refresh(s),
-    }
-    #[cfg(target_os = "macos")]
-    if let Some(Pictures { since, marks, icons }) = &s.menubar.pictures {
-        crate::native::picture_menus(marks, icons);
-        if since.elapsed() < SETTLE {
-            tx.wake_after(SETTLE / 3);
-        } else {
-            s.menubar.pictures = None;
+        None => {
+            refresh(s);
+            #[cfg(target_os = "macos")]
+            if s.menubar.pictures.is_some() {
+                return tx.wake_after(TURN * 4);
+            }
         }
     }
+    #[cfg(target_os = "macos")]
+    poll_pictures(s, tx);
 }
 
 #[cfg(test)]

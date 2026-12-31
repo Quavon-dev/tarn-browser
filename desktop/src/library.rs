@@ -502,6 +502,7 @@ impl State {
             // the user meant to clear.
             s.model.closed_tabs.clear_profile(private, profile);
         });
+        self.keep_shown_icons((private, profile));
         self.save_recent();
         self.show_toast("History cleared");
     }

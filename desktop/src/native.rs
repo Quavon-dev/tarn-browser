@@ -70,7 +70,7 @@ pub const PAUSES: bool = true;
 pub const CERT_EXCEPTIONS: bool = true;
 
 /// Gives the menu bar's entries their pictures; `icons` are the sites' by host.
-pub fn picture_menus(menus: &[(String, Vec<crate::menubar::Mark>)], icons: &std::collections::HashMap<String, Vec<u8>>) {
+pub fn picture_menus(menus: &[(String, Vec<crate::menubar::Mark>)], icon: impl Fn(&str) -> Option<std::sync::Arc<[u8]>>) {
     use crate::menubar::Picture;
     use engine::menu::{Image, Mark, decorate};
     for (menu, marks) in menus {
@@ -78,10 +78,7 @@ pub fn picture_menus(menus: &[(String, Vec<crate::menubar::Mark>)], icons: &std:
             .iter()
             .map(|m| {
                 let image = m.picture.as_ref().map(|p| match p {
-                    Picture::Site(host) => {
-                        let icon = icons.get(host.trim_start_matches("www.")).or_else(|| icons.get(host));
-                        icon.map_or(Image::Symbol("globe"), |png| Image::Png(png.clone()))
-                    }
+                    Picture::Site(host) => icon(host).map_or(Image::Symbol("globe"), Image::Png),
                     Picture::Folder => Image::Symbol("folder"),
                     Picture::Dot(rgb) => Image::Dot(*rgb),
                 });
