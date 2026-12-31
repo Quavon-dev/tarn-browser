@@ -208,7 +208,7 @@ linux/scripts/mem-at-rest.sh [runs] [binary]    # PSS, process count and idle CP
 linux/packaging/build-all.sh deb-debian|deb-ubuntu|rpm|arch
 ```
 
-CI (job `linux` in `.github/workflows/ci.yml`) runs clippy, the host tests and `scripts/display-tests.sh` in a
+CI (job `webkit-linux` in `.github/workflows/ci.yml`) runs clippy, the host tests and `scripts/display-tests.sh` for `webkit/` in a
 `fedora:43` container. GTK runs on one thread per process, so the script runs each display test in a process
 of its own. WebKitGTK crashes at process exit after the display test has passed (it disposes its
 default context on the main thread, libtest ran the test on another); the script then accepts only exit status 133 or 134

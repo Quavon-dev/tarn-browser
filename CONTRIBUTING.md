@@ -66,8 +66,10 @@ are in [`AGENTS.md`](AGENTS.md) ("Running Tarn", "Conventions"); where each crat
 
 ## Checks
 
-CI (`.github/workflows/ci.yml`) runs all of them on every pull request, and `main` accepts
-the merge only once every one of them has passed. Run the ones for the workspaces you touched and can build, and say in the pull request
+CI (`.github/workflows/ci.yml`) runs them for the shared crates and each client's new app
+(`next` in `packaging/apps.conf`) as far as the change touches them, and `main` accepts
+the merge only once every one of them has passed. The older apps (`crates/app`, `crates/ui`, `linux/src`, `mobile/app`)
+are checked only by whoever changes or releases them. Run the ones for the workspaces you touched and can build, and say in the pull request
 which you did not run.
 
 | Where | Command |

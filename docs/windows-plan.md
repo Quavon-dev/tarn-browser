@@ -242,7 +242,7 @@ WebView2 plan and are kept for the security mapping; where they disagree, this s
   published without the feed, showed that: a new install opens no page. `release.yml`'s
   `sign` job signs a feed for the unsigned installer (`scripts/windows-feed.sh`). Updating through a feed is
   not yet tried against a real release.
-- **Release:** CI builds and tests Windows on every push (`ci.yml` `windows` job). A `v*` tag adds
+- **Release:** CI builds and tests Windows on every push (`ci.yml`: `core-windows` the shared crates, `desktop-windows` the Rune shell). A `v*` tag adds
   the unsigned zip and an unsigned per-user Inno Setup installer (`packaging/windows/tarn.iss`,
   `scripts/installer-windows.sh`) to the release; the `sign` job signs the installer and the update
   feed `windows-update.json` with the Sparkle Ed25519 key in CI (`docs/release.md` "Signing in

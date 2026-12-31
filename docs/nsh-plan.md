@@ -250,8 +250,8 @@ tests use a test-signed bundle and no network).
   updates, and WebKitGTK starts its web and network processes from paths fixed when it was built,
   so a copy inside the folder would need its own patched build. A system without WebKitGTK 6.0
   installs it from its package manager (`libwebkitgtk-6.0-4`, `webkitgtk6.0`, `webkitgtk-6.0`).
-- **CI:** job `linux` in `.github/workflows/ci.yml` runs in a `fedora:43` container
-  (pinned by digest) on `ubuntu-24.04`: `cargo clippy --all-targets` and `cargo test` in `linux/`, then
+- **CI:** job `webkit-linux` in `.github/workflows/ci.yml` runs in a `fedora:43` container
+  (pinned by digest) on `ubuntu-24.04`: `cargo clippy --all-targets` and `cargo test` on `tarn-webkit` (`linux/webkit`, which the Rune shell uses; the shell in `linux/src` is checked by hand), then
   the WebKitGTK display tests under Xvfb (`linux/scripts/display-tests.sh`, which `test-display.sh` now
   runs inside Docker). Verified locally in the same container on arm64. The display test passes, then WebKitGTK
   crashes at process exit: libtest runs the test off the main thread, and WebKitGTK disposes its

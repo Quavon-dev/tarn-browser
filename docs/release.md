@@ -6,8 +6,9 @@ S4); no Mac is needed.
 
 ## What CI produces
 
-Every push and pull request runs `.github/workflows/ci.yml`, which builds and tests every client
-(macOS, Windows, Linux, iOS, Android) but publishes nothing. Pushing a tag `v*` runs
+Every push and pull request runs `.github/workflows/ci.yml`, which builds and tests the shared crates and every client's
+new app (macOS, Windows, Linux, iOS, Android; `next` in `packaging/apps.conf`) but publishes nothing. While a release ships
+`current`, `release.yml` compiles those apps but no workflow tests them, except the macOS and Windows app in a Chromium update: run their tests ("Checks" in `CONTRIBUTING.md`) before it. Pushing a tag `v*` runs
 `.github/workflows/release.yml`, which builds every client, signs the macOS app and both update
 feeds ("Signing in CI") and publishes a GitHub release with:
 
@@ -177,7 +178,7 @@ builds again, also when `main` has not moved, and publishes.
 
 `release.yml`'s `build` job builds the macOS bundle unsigned (`TARN_SIGN_IDENTITY=none`). The
 `fuzz` job builds the fuzz targets of the exact commit being released with the ClusterFuzzLite
-image and runs each one for 60 seconds under AddressSanitizer from its seeds; a crashing input is
+image and runs each one for 60 seconds, three at a time, under AddressSanitizer from its seeds; a crashing input is
 uploaded as the `fuzz-crashes` artifact. Every release path (tag, Start release, engine update,
 nightly) goes through it, and `sign` does not start unless it passed. The `sign` job, which runs
 no build code, enters the `release-signing` environment (`nightly-signing` for nightly builds)
@@ -650,7 +651,7 @@ Applied by hand in the repository and organisation settings; no workflow changes
       pushed, every review conversation resolved,
       CodeRabbit's included), require the status checks `check`, `macos`, `windows`, `nsh-shared`,
       `ios`, `android`, `linux`, `flatpak`, `deny`, `coverage` and `dco` from GitHub Actions (all
-      jobs of `ci.yml`, which runs on every pull request and merge queue entry; a job the change
+      in `ci.yml`, which runs on every pull request and merge queue entry; `macos`, `windows` and `linux` each stand for every desktop job; a job the change
       does not touch is skipped and counts as passed, and so is every build of a queue entry whose
       pull request holds all of `main` and whose latest run, into `main`, passed) without requiring the branch to be up to
       date, require a merge queue that merges with merge commits (`dco` exempts a clean merge

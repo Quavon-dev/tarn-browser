@@ -3,9 +3,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Runs the display tests (WebKitGTK under Xvfb) with HOME and the XDG directories in a fresh
 # temporary directory, so the ephemeral-store test can scan everything the engine wrote.
+# TARN_TEST_PACKAGE limits them to one package.
 set -e
 cd "$(dirname "$0")/.."
-bins=$(cargo test --locked --no-run --message-format=json | python3 -c "import json,sys
+bins=$(cargo test ${TARN_TEST_PACKAGE:+-p "$TARN_TEST_PACKAGE"} --locked --no-run --message-format=json | python3 -c "import json,sys
 for l in sys.stdin:
     m = json.loads(l)
     if m.get(\"executable\") and m.get(\"profile\", {}).get(\"test\"): print(m[\"executable\"])")

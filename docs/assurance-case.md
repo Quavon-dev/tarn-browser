@@ -73,7 +73,7 @@ A pull request that touches a boundary names its row and says how the mitigation
 - **Fuzzing.** Parsers of untrusted input have targets in `fuzz/fuzz_targets` (`fuzz.yml`), and a
   tagged release is fuzzed before it is signed (`release.yml`).
 - **Static checks.** `clippy -D warnings`, `cargo deny` (advisories, licences, sources), the
-  `undocumented_unsafe_blocks` lint, CodeQL (not of the vendored Rune),
+  `undocumented_unsafe_blocks` lint, CodeQL (not of the vendored Rune and GPUI),
   `zizmor` for the workflows, and OpenSSF Scorecard.
 - **Review.** Every change needs a maintainer's approval and DCO sign-off; protected paths need a
   Code Owner.
