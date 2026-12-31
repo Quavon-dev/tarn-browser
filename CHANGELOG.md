@@ -514,6 +514,8 @@ All notable changes to Tarn are documented in this file. The format is based on
 - In the Rune desktop preview on Windows and Linux, a dark page no longer flashes grey as it first shows, and
   quick switching with Ctrl+Tab no longer stutters.
 - In the Rune desktop preview, a slow swipe over the address switches tabs too.
+- In the Rune desktop preview, a two-finger swipe over the sidebar that starts slowly or a little slanted
+  switches spaces too.
 - In the Rune desktop preview on Windows, a page no longer stays tiny in its top left corner after you
   switch tabs with Ctrl+Tab.
 - In the Rune desktop preview, a closing link preview keeps its page's colour in place of a black or
