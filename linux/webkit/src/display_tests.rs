@@ -1924,13 +1924,15 @@ fn a_self_signed_site_shows_the_certificate_error_and_never_loads_in_a_view() {
         .status()
         .unwrap();
     assert!(made.success(), "openssl made a certificate");
-    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     let serve = format!(
-        "import http.server, ssl\nc = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)\nc.load_cert_chain('{}', '{}')\ns = http.server.HTTPServer(('127.0.0.1', {port}), http.server.SimpleHTTPRequestHandler)\ns.socket = c.wrap_socket(s.socket, server_side=True)\ns.serve_forever()",
+        "import http.server, ssl\nc = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)\nc.load_cert_chain('{}', '{}')\ns = http.server.HTTPServer(('127.0.0.1', 0), http.server.SimpleHTTPRequestHandler)\ns.socket = c.wrap_socket(s.socket, server_side=True)\nprint(s.server_port, flush=True)\ns.serve_forever()",
         cert.display(),
         key.display()
     );
-    let mut server = std::process::Command::new("python3").arg("-c").arg(serve).current_dir(dir.path()).spawn().unwrap();
+    let mut server = std::process::Command::new("python3").arg("-c").arg(serve).current_dir(dir.path()).stdout(std::process::Stdio::piped()).spawn().unwrap();
+    let mut port = String::new();
+    std::io::BufRead::read_line(&mut std::io::BufReader::new(server.stdout.take().unwrap()), &mut port).unwrap();
+    let port = port.trim();
     let url = format!("https://127.0.0.1:{port}/");
     let state = view(ShieldLevel::Standard, "burner:0123456789abcdef0123456789abcdef");
     let error = || event(&state, "certificate_error");

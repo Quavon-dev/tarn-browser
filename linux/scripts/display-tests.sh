@@ -11,10 +11,10 @@ if [ "${1:-}" = --one ]; then
   h=$(mktemp -d) s=$(mktemp -d)
   Xvfb -displayfd 3 -screen 0 1024x768x24 3>"$s/display" >/dev/null 2>&1 &
   servers=$!
-  dbus-daemon --session --nofork --address="unix:path=$s/bus" >/dev/null 2>&1 &
+  XDG_RUNTIME_DIR=$s dbus-daemon --session --nofork --address="unix:path=$s/bus" >/dev/null 2>&1 &
   servers="$servers $!"
   trap 'kill $servers 2>/dev/null || true' EXIT
-  timeout 30 sh -c 'until [ -s "$0/display" ] && [ -S "$0/bus" ]; do sleep 0.05; done' "$s"
+  timeout 30 sh -c 'until [ -s "$0/display" ] && [ -S "$0/bus" ]; do sleep 0.05; done' "$s" || { echo "$t: no display or bus" >&2; exit 1; }
   timeout -k 10 180 env -i PATH=/usr/bin:/bin DISPLAY=:$(cat "$s/display") HOME=$h XDG_DATA_HOME=$h/data XDG_CACHE_HOME=$h/cache XDG_CONFIG_HOME=$h/config \
     XDG_RUNTIME_DIR=$h/run DBUS_SESSION_BUS_ADDRESS=unix:path=$s/bus GDK_BACKEND=x11 LIBGL_ALWAYS_SOFTWARE=1 \
     WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 "$bin" --ignored --exact "$t" --test-threads=1 --nocapture "$@" >"$h/log" 2>&1 && status=0 || status=$?
@@ -25,9 +25,9 @@ if [ "${1:-}" = --one ]; then
   case $status in
     0) ;;
     124|137) echo "$t timed out or was killed" >&2; exit "$status" ;;
-    133|134) grep -Eq '^test result: ok\. 1 passed; 0 failed' "$h/log" || exit "$status"
+    133|134) grep -Eq '^test result: ok\. 1 passed; 0 failed' "$h/log" || { echo "$t failed (status $status)" >&2; exit "$status"; }
       echo "$t passed; WebKitGTK crashed at process exit (status $status)" >&2 ;;
-    *) exit "$status" ;;
+    *) echo "$t failed (status $status)" >&2; exit "$status" ;;
   esac
   exit 0
 fi
