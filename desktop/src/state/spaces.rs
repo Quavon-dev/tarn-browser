@@ -322,8 +322,7 @@ impl State {
                 s.model.active = None;
             }
         });
-        self.icons.retain(|(p, _), _| *p != profile);
-        self.icons_loaded.retain(|p| *p != profile);
+        self.forget_icons(|p| p == profile);
         crate::web::settle_downloads(self, |p| p == profile);
         self.history.take();
     }

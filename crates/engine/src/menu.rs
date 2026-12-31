@@ -3,17 +3,18 @@
 
 use std::cell::RefCell;
 use std::ptr::NonNull;
+use std::sync::Arc;
 
 use block2::RcBlock;
 use objc2::ffi;
 use objc2::rc::{Retained, Weak};
-use objc2::runtime::{AnyObject, Imp, NSObjectProtocol, Sel};
+use objc2::runtime::{AnyObject, Bool, Imp, NSObjectProtocol, Sel};
 use objc2::{AnyThread, ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSApplication, NSColor, NSControlStateValueOn, NSEvent, NSEventMask, NSEventModifierFlags, NSEventType, NSFloatingWindowLevel, NSImage,
     NSImageSymbolConfiguration, NSMenu, NSMenuItem, NSView,
 };
-use objc2_foundation::{NSArray, NSData, NSObject, NSPoint, NSSize, NSString, NSUserDefaults};
+use objc2_foundation::{NSArray, NSData, NSObject, NSPoint, NSRect, NSSize, NSString, NSUserDefaults};
 
 use crate::Host;
 pub use crate::menu_item::Item;
@@ -100,7 +101,7 @@ pub fn show_at<T: 'static>(host: &Host, items: Vec<Item<T>>, at: Option<(f64, f6
 }
 
 pub enum Image {
-    Png(Vec<u8>),
+    Png(Arc<[u8]>),
     Template(Vec<u8>),
     Symbol(&'static str),
     Dot(u32),
@@ -168,7 +169,15 @@ fn set_image(item: &NSMenuItem, image: Option<&Image>) {
 fn image(image: &Image) -> Option<Retained<NSImage>> {
     let symbol = |name| NSImage::imageWithSystemSymbolName_accessibilityDescription(&NSString::from_str(name), None);
     let (image, side) = match image {
-        Image::Png(bytes) => (NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(bytes))?, 16.),
+        // Decoded as its menu opens: a menu bar can list a thousand sites.
+        Image::Png(bytes) => {
+            let bytes = bytes.clone();
+            let draw = RcBlock::new(move |at: NSRect| {
+                let icon = NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(&bytes));
+                Bool::new(icon.map(|icon| icon.drawInRect(at)).is_some())
+            });
+            (NSImage::imageWithSize_flipped_drawingHandler(NSSize::new(16., 16.), false, &draw), 16.)
+        }
         Image::Template(bytes) => {
             let glyph = NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(bytes))?;
             glyph.setTemplate(true);
@@ -679,5 +688,13 @@ mod tests {
     fn any_view_can_be_asked_for_its_menu_item() {
         keep_menu_bar_from_crashing();
         assert!(NSView::class().instance_method(sel!(menuItem)).is_some());
+    }
+
+    #[test]
+    fn a_site_icon_is_drawn_when_its_entry_shows() {
+        let png = crate::favicon::png_from_premultiplied(1, 1, vec![255, 0, 0, 255]).unwrap();
+        let shown = image(&Image::Png(png.into())).unwrap().TIFFRepresentation().unwrap();
+        let pixel = objc2_app_kit::NSBitmapImageRep::imageRepWithData(&shown).unwrap().colorAtX_y(8, 8).unwrap();
+        assert!(pixel.redComponent() > 0.9 && pixel.blueComponent() < 0.2 && pixel.alphaComponent() > 0.9, "{pixel:?}");
     }
 }

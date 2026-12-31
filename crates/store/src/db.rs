@@ -2369,6 +2369,17 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    pub fn favicon(&self, profile_id: Id, host: &str) -> Result<Option<Vec<u8>>> {
+        let mut stmt = self.conn.prepare_cached("SELECT png FROM favicons WHERE profile_id = ?1 AND host = ?2")?;
+        Ok(stmt.query_row(params![profile_id, host], |r| r.get(0)).optional()?)
+    }
+
+    pub fn favicon_hosts(&self, profile_id: Id) -> Result<HashSet<String>> {
+        let mut stmt = self.conn.prepare("SELECT host FROM favicons WHERE profile_id = ?1")?;
+        let rows = stmt.query_map([profile_id], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn set_favicon(&self, profile_id: Id, host: &str, png: &[u8]) -> Result<()> {
         self.conn.execute(
             "INSERT INTO favicons (profile_id, host, png, updated_at) VALUES (?1, ?2, ?3, ?4)
@@ -4183,6 +4194,9 @@ mod tests {
         assert_eq!(stale, ["new.test", "old.test"]);
         store.conn.execute("UPDATE favicons SET updated_at = 0", []).unwrap();
         store.set_favicon(1, "new.test", b"png").unwrap();
+        assert_eq!(store.favicon(1, "new.test").unwrap().as_deref(), Some(b"png".as_slice()));
+        assert!(store.favicon(1, "none.test").unwrap().is_none() && store.favicon(2, "new.test").unwrap().is_none());
+        assert_eq!(store.favicon_hosts(1).unwrap(), ["new.test", "old.test"].map(String::from).into());
         assert_eq!(store.stale_favicons(1, before).unwrap(), ["old.test"]);
         assert!(store.stale_favicons(2, later).unwrap().is_empty());
         store.seed_favicon(1, "new.test", b"seed").unwrap();

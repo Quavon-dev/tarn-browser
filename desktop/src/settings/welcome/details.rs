@@ -306,12 +306,12 @@ fn apps(room: f32, d: &Draw) -> El {
 
 pub(super) fn app_tile(s: &State, ix: usize, side: f32) -> El {
     let (name, _, colour) = APPS[ix];
-    logo(s.setup_app_icon(ix), app_brand(ix), (name.chars().next().unwrap_or_default(), colour), side)
+    logo(s.setup_app_icon(ix).as_ref(), app_brand(ix), (name.chars().next().unwrap_or_default(), colour), side)
 }
 
 pub(super) fn engine_tile(s: &State, ix: usize, side: f32) -> El {
     let icon = ENGINES.get(ix).and_then(|e| s.host_icon(url::Url::parse(e.site()).ok()?.host_str()?));
-    logo(icon, engine_brand(ix), engine_mark(ix), side)
+    logo(icon.as_ref(), engine_brand(ix), engine_mark(ix), side)
 }
 
 fn ready(d: &Draw) -> El {

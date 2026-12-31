@@ -150,7 +150,8 @@ fn bitmap(image: &Image, size: i32) -> Option<HBITMAP> {
             dot(pixels, size, *rgb);
             true
         }
-        Image::Png(png) | Image::Template(png) => icon_into(bitmap, png, size),
+        Image::Png(png) => icon_into(bitmap, png, size),
+        Image::Template(png) => icon_into(bitmap, png, size),
         Image::Symbol(_) => false,
     };
     if !drawn {
@@ -195,7 +196,7 @@ fn icon_into(bitmap: HBITMAP, png: &[u8], size: i32) -> bool {
 }
 
 pub enum Image {
-    Png(Vec<u8>),
+    Png(std::sync::Arc<[u8]>),
     Template(Vec<u8>),
     Symbol(&'static str),
     Dot(u32),
@@ -341,7 +342,7 @@ mod tests {
     #[test]
     fn menu_entries_carry_dot_and_site_icon_bitmaps() {
         use windows_sys::Win32::UI::WindowsAndMessaging::{GetMenuItemInfoW, MENUITEMINFOW, MIIM_BITMAP};
-        let icon = include_bytes!("../../../docs/media/icon.png").to_vec();
+        let icon = include_bytes!("../../../docs/media/icon.png").as_slice().into();
         let items = vec![
             super::Item::action("Dot", 0).image(Some(super::Image::Dot(0x3366ff))),
             super::Item::action("Site", 1).image(Some(super::Image::Png(icon))),

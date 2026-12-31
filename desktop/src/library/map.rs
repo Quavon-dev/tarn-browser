@@ -154,7 +154,8 @@ fn tile(s: &State, ix: usize, [x, y, w, h]: [f32; 4], p: &Palette) -> Option<El>
     // Large and faint in the corner, never under the words.
     let side = (w * 0.45).min(h - WORDS).min(150.0);
     let icon = browser_core::command::host_of(url).filter(|_| side >= 48.0 && tint.is_some()).and_then(|host| s.host_icon(&host));
-    let icon = icon.map(|px| el().pin(None, None, Some(0.0), Some(0.0)).size(side, side).opacity(0.28).a11y_hidden().pixels_fit(px, rune::SurfaceFit::Fit));
+    let icon =
+        icon.as_ref().map(|px| el().pin(None, None, Some(0.0), Some(0.0)).size(side, side).opacity(0.28).a11y_hidden().pixels_fit(px, rune::SurfaceFit::Fit));
     let corner = RADIUS.min(h / 3.0);
     // The tile itself is not clipped, which would take its focus ring away.
     let icon = icon.map(|icon| el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).clip_rounded(corner).child(icon));

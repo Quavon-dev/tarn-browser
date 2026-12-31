@@ -21,7 +21,8 @@ mod styles;
 mod tabs;
 pub mod windows;
 
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use browser_core::command::Connection;
@@ -342,9 +343,10 @@ pub struct State {
     pub spaces: Vec<Space>,
     pub live: HashMap<TabKey, Live>,
     pub pages: HashMap<TabKey, crate::web::Page>,
-    /// Site icons by profile and host, decoded once.
-    pub icons: HashMap<((bool, Id), String), Pixels>,
-    pub icons_loaded: Vec<(bool, Id)>,
+    /// Site icons by profile and host, read and decoded as they are first shown.
+    pub icons: RefCell<HashMap<crate::menubar::Site, Option<Pixels>>>,
+    /// The hosts each profile has an icon of.
+    pub icon_hosts: HashMap<(bool, Id), HashSet<String>>,
     pub layout: Layout,
     pub sidebar: bool,
     pub command: Option<TextEdit>,
@@ -708,8 +710,8 @@ impl State {
             spaces: Vec::new(),
             live: HashMap::new(),
             pages: HashMap::new(),
-            icons: HashMap::new(),
-            icons_loaded: Vec::new(),
+            icons: Default::default(),
+            icon_hosts: HashMap::new(),
             layout: Layout::Sidebar,
             sidebar: true,
             command: None,
@@ -999,7 +1001,7 @@ impl State {
         let live = self.live.get(&key);
         let url = t.url.clone();
         let host = host_of(&url);
-        let icon = self.icons.get(&(profile, host.trim_start_matches("www.").to_owned())).or_else(|| self.icons.get(&(profile, host.clone()))).cloned();
+        let icon = self.site_icon(profile, &host);
         let engine = match self.pages.get(&key) {
             Some(p) => p.engine(),
             None => self.engine_for(key, &url),
@@ -1036,22 +1038,55 @@ impl State {
         url::Url::parse(url).map_or(Connection::Unknown, |shown| Connection::of(&shown, committed.as_ref(), |page| self.cert_excepted(profile, page)))
     }
 
-    pub fn host_icon(&self, host: &str) -> Option<&Pixels> {
-        let profile = self.model.profile()?;
-        self.icons.get(&(profile, host.trim_start_matches("www.").to_owned())).or_else(|| self.icons.get(&(profile, host.to_owned())))
+    pub fn host_icon(&self, host: &str) -> Option<Pixels> {
+        self.site_icon(self.model.profile()?, host)
     }
 
-    /// The profile's stored site icons, decoded once per launch.
+    /// The name a site's icon is kept under, with or without "www.".
+    pub fn icon_host<'a>(&self, profile: (bool, Id), host: &'a str) -> Option<&'a str> {
+        let hosts = self.icon_hosts.get(&profile)?;
+        [host.trim_start_matches("www."), host].into_iter().find(|h| hosts.contains(*h))
+    }
+
+    fn site_icon(&self, profile: (bool, Id), host: &str) -> Option<Pixels> {
+        let host = self.icon_host(profile, host)?;
+        let decode = || {
+            let png = self.core.store(profile.0).favicon(profile.1, host).ok()??;
+            rune::image::png_rgba_bytes(&png).map(|(w, h, rgba)| Pixels::from_rgba(w, h, rgba))
+        };
+        self.icons.borrow_mut().entry((profile, host.to_owned())).or_insert_with(decode).clone()
+    }
+
+    /// Reads the icons of the profiles again as they are next shown.
+    pub fn forget_icons(&mut self, of: impl Fn((bool, Id)) -> bool) {
+        self.icons.borrow_mut().retain(|(p, _), _| !of(*p));
+        self.icon_hosts.retain(|p, _| !of(*p));
+        self.menubar.icons.retain(|(p, _), _| !of(*p));
+    }
+
+    /// Reads the icons of the profile's open tabs and names their hosts.
+    pub fn read_open_icons(&self, profile: (bool, Id)) -> HashSet<String> {
+        let store = self.core.store(profile.0);
+        let tabs = store.spaces(profile.1).unwrap_or_default().into_iter().flat_map(|space| store.tabs(space.id).unwrap_or_default());
+        let icon_of = |tab: store::Tab| {
+            let host = host_of(&tab.url);
+            self.site_icon(profile, &host)?;
+            self.icon_host(profile, &host).map(str::to_owned)
+        };
+        tabs.filter_map(icon_of).collect()
+    }
+
+    /// After the history was cleared: `open` tabs keep their icons, the other cleared sites' go.
+    pub fn keep_icons(&mut self, profile: (bool, Id), open: HashSet<String>) {
+        let mut hosts = self.core.store(profile.0).favicon_hosts(profile.1).unwrap_or_default();
+        hosts.extend(open);
+        self.icons.borrow_mut().retain(|(p, host), _| *p != profile || hosts.contains(host));
+        self.icon_hosts.insert(profile, hosts);
+        self.menubar.icons.retain(|(p, _), _| *p != profile);
+    }
+
     fn load_icons(&mut self, profile: (bool, Id)) {
-        if self.icons_loaded.contains(&profile) {
-            return;
-        }
-        self.icons_loaded.push(profile);
-        for (host, png) in self.core.store(profile.0).favicons(profile.1).unwrap_or_default() {
-            if let Some((w, h, rgba)) = rune::image::png_rgba_bytes(&png) {
-                self.icons.insert((profile, host), Pixels::from_rgba(w, h, rgba));
-            }
-        }
+        self.icon_hosts.entry(profile).or_insert_with(|| self.core.store(profile.0).favicon_hosts(profile.1).unwrap_or_default());
     }
 
     pub fn set_icon(&mut self, key: TabKey, host: &str, png: &[u8]) {
@@ -1060,7 +1095,11 @@ impl State {
             if self.core.keeps_records(profile.0, profile.1) && self.model.agent_profile.is_none() {
                 self.core.store(profile.0).set_favicon(profile.1, host, png).ok();
             }
-            self.icons.insert((profile, host.to_owned()), Pixels::from_rgba(w, h, rgba));
+            self.icon_hosts.entry(profile).or_default().insert(host.to_owned());
+            self.icons.borrow_mut().insert((profile, host.to_owned()), Some(Pixels::from_rgba(w, h, rgba)));
+            if let Some(kept) = self.menubar.icons.get_mut(&(profile, host.to_owned())) {
+                *kept = png.into();
+            }
             self.sync();
         }
     }
