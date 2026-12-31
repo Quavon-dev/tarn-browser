@@ -69,7 +69,7 @@ pub const PAUSES: bool = true;
 /// Whether the user can trust a certificate the engine refused (S7).
 pub const CERT_EXCEPTIONS: bool = true;
 
-/// Gives the menu bar's entries their pictures; `icons` are the sites' by host.
+/// Gives the menu bar's entries their pictures; `icon` finds a site's by host.
 pub fn picture_menus(menus: &[(String, Vec<crate::menubar::Mark>)], icon: impl Fn(&str) -> Option<std::sync::Arc<[u8]>>) {
     use crate::menubar::Picture;
     use engine::menu::{Image, Mark, decorate};

@@ -899,7 +899,7 @@ mod tests {
         let mut s = fresh();
         let profile = s.model.profile().unwrap();
         let png = engine::favicon::png_from_premultiplied(1, 1, vec![255; 4]).unwrap();
-        for host in ["a.test", "b.test"] {
+        for host in ["a.test", "b.test", "c.test", "d.test"] {
             s.core.disk.set_favicon(profile.1, host, &png).unwrap();
         }
         s.forget_icons(|_| true);
@@ -908,9 +908,24 @@ mod tests {
         let read = |s: &State| s.icons.borrow().keys().map(|(_, host)| host.clone()).collect::<Vec<_>>();
         assert!(s.tab(a).unwrap().icon.is_some());
         assert_eq!(read(&s), ["a.test"], "the other site's icon is not read before it is shown");
+        assert!(s.host_icon("c.test").is_some());
+        let space = s.core.disk.create_space(profile.1, "Other", "").unwrap();
+        s.core.disk.create_tab(space.id, TabKind::Ephemeral, None, "https://d.test/", "").unwrap();
         s.clear_history(browser_core::library::HistoryRange::All);
         s.sync();
-        assert!(s.tab(a).unwrap().icon.is_some() && s.host_icon("b.test").is_none());
+        assert!(s.tab(a).unwrap().icon.is_some() && s.host_icon("d.test").is_some(), "tabs of every space keep theirs");
+        assert!(s.host_icon("b.test").is_none() && s.host_icon("c.test").is_none());
+    }
+
+    #[test]
+    fn a_new_icon_takes_the_place_of_the_menu_bars() {
+        let mut s = fresh();
+        let a = tab(&mut s, "a.test");
+        let site = (s.model.profile().unwrap(), "a.test".to_owned());
+        s.menubar.icons.insert(site.clone(), [0].as_slice().into());
+        let png = engine::favicon::png_from_premultiplied(1, 1, vec![255; 4]).unwrap();
+        s.set_icon(a, "a.test", &png);
+        assert_eq!(s.menubar.icons[&site][..], png[..]);
     }
 
     #[test]

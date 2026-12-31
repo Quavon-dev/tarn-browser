@@ -1064,10 +1064,23 @@ impl State {
         self.menubar.icons.retain(|(p, _), _| !of(*p));
     }
 
-    /// After the history was cleared, open tabs keep the icons they show; the other sites' are gone.
-    pub fn keep_shown_icons(&mut self, profile: (bool, Id)) {
+    /// Reads the icons of the profile's open tabs and names their hosts.
+    pub fn read_open_icons(&self, profile: (bool, Id)) -> HashSet<String> {
+        let store = self.core.store(profile.0);
+        let tabs = store.spaces(profile.1).unwrap_or_default().into_iter().flat_map(|space| store.tabs(space.id).unwrap_or_default());
+        let icon_of = |tab: store::Tab| {
+            let host = host_of(&tab.url);
+            self.site_icon(profile, &host)?;
+            self.icon_host(profile, &host).map(str::to_owned)
+        };
+        tabs.filter_map(icon_of).collect()
+    }
+
+    /// After the history was cleared: `open` tabs keep their icons, the other cleared sites' go.
+    pub fn keep_icons(&mut self, profile: (bool, Id), open: HashSet<String>) {
         let mut hosts = self.core.store(profile.0).favicon_hosts(profile.1).unwrap_or_default();
-        hosts.extend(self.icons.borrow().iter().filter(|((p, _), icon)| *p == profile && icon.is_some()).map(|((_, host), _)| host.clone()));
+        hosts.extend(open);
+        self.icons.borrow_mut().retain(|(p, host), _| *p != profile || hosts.contains(host));
         self.icon_hosts.insert(profile, hosts);
         self.menubar.icons.retain(|(p, _), _| *p != profile);
     }
@@ -1084,7 +1097,9 @@ impl State {
             }
             self.icon_hosts.entry(profile).or_default().insert(host.to_owned());
             self.icons.borrow_mut().insert((profile, host.to_owned()), Some(Pixels::from_rgba(w, h, rgba)));
-            self.menubar.icons.remove(&(profile, host.to_owned()));
+            if let Some(kept) = self.menubar.icons.get_mut(&(profile, host.to_owned())) {
+                *kept = png.into();
+            }
             self.sync();
         }
     }
