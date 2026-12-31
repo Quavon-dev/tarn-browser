@@ -568,7 +568,7 @@ impl State {
         let options =
             FileDialogOptions { title: "Share Space".into(), file_name: Some(name), directory: engine::downloads::default_folder(), ..Default::default() };
         tx.save_file(options, move |s: &mut State, picked, _| {
-            let Ok(Some(path)) = picked else { return };
+            let Some(path) = s.picked_file(picked) else { return };
             match std::fs::write(&path, json) {
                 Ok(()) => s.offer(saved, "Show", move |_, _| crate::native::reveal_in_finder(&path)),
                 Err(_) => s.show_toast("The file could not be saved"),
@@ -579,7 +579,7 @@ impl State {
     pub fn import_space(&mut self, tx: &mut Tx) {
         let filters = vec![("Tarn Space".to_owned(), vec![space_share::EXTENSION.to_owned()])];
         tx.open_file(FileDialogOptions { title: "Import Space".into(), filters, ..Default::default() }, |s: &mut State, picked, tx| {
-            if let Ok(Some(path)) = picked {
+            if let Some(path) = s.picked_file(picked) {
                 s.open_space_file(&path, tx);
             }
         });
