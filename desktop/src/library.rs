@@ -472,16 +472,9 @@ impl State {
 
     /// The newest pages of the profile's history, for the History menu: title and address.
     pub fn recent_pages(&self) -> Vec<(String, String)> {
-        let mut pages: Vec<(String, String)> = Vec::new();
-        for h in self.history().iter() {
-            if !pages.iter().any(|(_, url)| *url == h.url) {
-                pages.push((bookmarks::title_or_host(&h.title, &h.url), h.url.clone()));
-            }
-            if pages.len() == bookmarks::RECENT {
-                break;
-            }
-        }
-        pages
+        let Some((private, profile)) = self.model.profile() else { return Vec::new() };
+        let pages = self.core.store(private).history(profile, bookmarks::RECENT).unwrap_or_default();
+        pages.into_iter().map(|h| (bookmarks::title_or_host(&h.title, &h.url), h.url)).collect()
     }
 
     pub fn remove_visit(&mut self, url: &str) {

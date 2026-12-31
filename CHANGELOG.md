@@ -463,6 +463,8 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
+- The Rune desktop preview no longer freezes for seconds at the start, when you switch tabs or open a page
+  with a long history.
 - On macOS (WebKit tabs) and Linux, Block YouTube ads no longer hides YouTube's playback warning, which
   left the page dimmed with nothing to click.
 - On Windows the installer asks you to quit Tarn while it still runs, and changes nothing. Before, it could
