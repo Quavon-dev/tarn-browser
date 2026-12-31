@@ -1,11 +1,11 @@
 name: CodeQL
 
+# Not in the merge queue: it deletes its branch before a result can be uploaded. The pull request and the push to main are analysed.
 on:
   push:
     branches: [main]
   pull_request:
     branches: [main]
-  merge_group:
   schedule:
     - cron: "23 5 * * 1"
   workflow_dispatch:
@@ -28,9 +28,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The queue merges before the Rust analysis ends and deletes its ref, so a queue entry skips
-        # it; the pull request and the push to main both analyse and upload Rust.
-        language: ${{ fromJSON(github.event_name == 'merge_group' && '["actions", "java-kotlin"]' || '["rust", "actions", "java-kotlin"]') }}
+        language: [rust, actions, java-kotlin]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -40,9 +38,9 @@ jobs:
           languages: ${{ matrix.language }}
           build-mode: none
           # Rune is a dependency nine times the size of Tarn's own code; with it the Rust analysis takes hours.
-          # GPUI is a dependency as well. The apps nightlies no longer ship are analysed on main and every week.
+          # GPUI is a dependency as well. The apps nightlies no longer ship and the fuzz targets are analysed on main and every week.
           config: |
-            paths-ignore: ${{ github.event_name == 'pull_request' && '[vendor/rune, vendor/gpui, nsh-shared, crates/app/src, crates/ui, linux/src, mobile/app]' || '[vendor/rune, vendor/gpui]' }}
+            paths-ignore: ${{ github.event_name == 'pull_request' && '[vendor/rune, vendor/gpui, nsh-shared, crates/app/src, crates/ui, linux/src, mobile/app, fuzz]' || '[vendor/rune, vendor/gpui]' }}
             # Counts about the analysis itself, not findings; on Rust they take minutes.
             query-filters:
               - exclude:

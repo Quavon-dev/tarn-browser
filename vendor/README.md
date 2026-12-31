@@ -87,8 +87,9 @@ page's place in Tarn's window empty.
 total-fit line breaks with it; `El::justify_total_fit` now does what `El::justify` does.
 
 The packed WebAssembly and fonts of `rune-kit-core`'s `math` feature (`assets/math/*.deflate`) are left out:
-Tarn does not use the feature, and it does not build here. A test in `runtime/selection/link_rect_tests.rs`
-writes its invisible character as an escape.
+Tarn does not use the feature, and it does not build here. So are Rune's own lockfiles, except the shader
+tool's: Tarn builds Rune with `desktop/Cargo.lock`, and theirs name old crates no build here uses. A test in
+`runtime/selection/link_rect_tests.rs` writes its invisible character as an escape.
 
 To update Rune, copy the new commit's files over `vendor/rune`, write that commit into `REVISION` and
 apply the changes again unless the new commit has them. No automated test covers the X11 one: on Linux

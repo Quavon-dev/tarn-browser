@@ -661,8 +661,8 @@ Applied by hand in the repository and organisation settings; no workflow changes
       pull requests" on, and tests each entry on top of `main`, so a pull request is never
       pushed again, and re-approved, only to catch up with `main` (Scorecard counts the queue as
       up-to-date branches from v5.7.0, `scorecard-action` v2.6.0); require code scanning results
-      from CodeQL (security alerts high or higher, alerts errors; `codeql.yml` runs on merge
-      queue entries too, or the queue waits for it forever), block force
+      from CodeQL (security alerts high or higher, alerts errors; `codeql.yml` runs on pull
+      requests and on `main`, not on merge queue entries, whose merge does not wait for it), block force
       pushes, restrict deletions. No bypass, for people or apps: the update app's pull requests
       run CI and wait for review like any other. Never add GitHub Actions itself: every workflow
       token on every branch acts as GitHub Actions.
