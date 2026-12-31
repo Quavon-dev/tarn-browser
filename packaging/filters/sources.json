@@ -130,7 +130,7 @@
     },
     {
       "name": "hagezi-tif-mini",
-      "url": "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/tif.mini-onlydomains.txt",
+      "url": "https://gitlab.com/hagezi/mirror/-/raw/main/dns-blocklists/wildcard/tif.mini-onlydomains.txt",
       "category": "malware",
       "format": "domains",
       "licence": "GPL-3.0",
@@ -148,7 +148,7 @@
     },
     {
       "name": "hagezi-nsfw",
-      "url": "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/nsfw-onlydomains.txt",
+      "url": "https://gitlab.com/hagezi/mirror/-/raw/main/dns-blocklists/wildcard/nsfw-onlydomains.txt",
       "category": "adult",
       "format": "domains",
       "licence": "GPL-3.0",
@@ -157,7 +157,7 @@
     },
     {
       "name": "hagezi-popups",
-      "url": "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/popupads-onlydomains.txt",
+      "url": "https://gitlab.com/hagezi/mirror/-/raw/main/dns-blocklists/wildcard/popupads-onlydomains.txt",
       "category": "popups",
       "format": "domains",
       "licence": "GPL-3.0",
