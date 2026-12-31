@@ -192,7 +192,9 @@ Each workspace is separate; run in its directory.
 | Android build | `mobile/android/build.sh` |
 | Windows (Git Bash, MSVC) | `export CEF_PATH="$(cygpath -w "$(scripts/fetch-cef.sh windows64)")"; cargo clippy --workspace --all-targets --locked -- -D warnings && cargo test --workspace --locked` |
 
-CI (`.github/workflows/ci.yml`) runs these jobs; a feature is not done while any of them fails.
+CI (`.github/workflows/ci.yml`) runs these jobs for the shared crates and each client's new app (`next` in
+`packaging/apps.conf`); a feature is not done while any of them fails. The older apps (`crates/app`, `crates/ui`,
+`linux/src`, `mobile/app`) are checked only by whoever changes or releases them.
 
 Run the checks of the workspaces you can build; you do not need every platform's toolchain, CI
 covers the rest.
