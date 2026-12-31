@@ -56,6 +56,7 @@ classify() {
     case "$path" in
       # Other workflows and GitHub settings run none of the builds; the check job lints them.
       .github/workflows/ci.yml) shared=true nsh=true ;;
+      .github/cargo-tests.toml) desktop=true ;;
       .github/* | docs/vex.json) ;;
       # Only the desktop shell and the Flatpak that holds it build these.
       desktop/* | vendor/rune/*) desktop=true ;;
