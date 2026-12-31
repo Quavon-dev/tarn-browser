@@ -26,8 +26,11 @@ use crate::state::State;
 const SEARCH_ROW: f32 = size::SEARCH;
 /// Longest side of the lake drawn at once, before the sharp one is there.
 const SKETCH: u32 = 320;
-/// A glyph's width in the system's monospace font, per point of its size.
-const ADVANCE: f32 = if cfg!(target_os = "macos") { 0.618 } else { 0.6 };
+/// A glyph's width in the system's monospace font, per point of its size. Which font that is
+/// differs between Windows and Linux systems.
+static ADVANCE: std::sync::LazyLock<f32> = std::sync::LazyLock::new(|| {
+    if cfg!(target_os = "macos") { 0.618 } else { rune::text::measure("0", &[], TextStyle::new(100.0, 400.0).mono(), None).0 / 100.0 }
+});
 
 /// Where the pointer is, and the last click with when it came.
 type Pointer = (Option<(f32, f32)>, Option<((f32, f32), Instant)>);
@@ -126,7 +129,7 @@ fn painted(shape: Shape, r: Rect, corner: f32, paint: Paint) -> Shape {
 
 /// The monospace font at `px`, spaced to the core's own cell so a line of glyphs keeps its columns.
 fn cell(px: f32) -> TextStyle {
-    TextStyle { tracking: px * (CELL.0 - ADVANCE), features: "'trak' 0", ..TextStyle::new(px, 400.0).lh(px * CELL.1).mono() }
+    TextStyle { tracking: px * (CELL.0 - *ADVANCE), features: "'trak' 0", ..TextStyle::new(px, 400.0).lh(px * CELL.1).mono() }
 }
 
 /// The prims in order: vector shapes together, each line of text as an element of its own.

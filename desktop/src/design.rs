@@ -135,6 +135,10 @@ pub fn raised(el: rune::El, p: &Palette) -> rune::El {
     el.radius(radius::row()).fill(p.raised).border(0.5, p.line).shadow(1.0, 4.0, p.lift)
 }
 
+/// Off the Mac, Rune's default runs Inter's hints, which draw small letters a sixth too tall;
+/// `Windfoil` closes the gap under an i's dot.
+pub const FONT_SMOOTHING: rune::FontSmoothing = if cfg!(target_os = "macos") { rune::FontSmoothing::On } else { rune::FontSmoothing::Slug };
+
 /// A browser window's title bar, over the sidebar and the page.
 pub fn titlebar() -> rune::Titlebar {
     rune::Titlebar::new(size::HEADER).traffic_lights(size::LIGHTS.0, size::LIGHTS.1)
