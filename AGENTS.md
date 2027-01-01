@@ -788,7 +788,8 @@ Security and privacy
        holes, that a website could use one to take over the computer, and that another up-to-date
        browser is safer.
      - It lasts 24 hours and is then asked again, and it ends for good 14 days after the limit.
-       Both are judged by the clock the limit uses, so setting the time back gains nothing.
+       Both are judged by the clock the limit uses. It never runs backwards, but, as for the limit
+       itself, it misses time that passes while Tarn is closed if the system clock is set back.
      - While it holds, every window says that the browser is outdated, with a control that ends it
        in one click. No page can reach or cover that mark.
      - Never in a private space, a burner tab, a tab an agent controls, a profile at Lockdown or
