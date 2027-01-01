@@ -89,8 +89,8 @@ impl Staleness {
     pub fn message(self) -> &'static str {
         match self {
             Staleness::Current => "",
-            Staleness::Ageing => "Tarn's Chromium is more than two weeks old. Update Tarn to keep using Chromium tabs.",
-            Staleness::Unavailable(Reason::Outdated) => "Chromium tabs are closed: Tarn's Chromium is four weeks old. Update Tarn to use them again.",
+            Staleness::Ageing => "Tarn's Chromium is more than two weeks old. Chromium tabs close at four weeks unless Tarn updates first.",
+            Staleness::Unavailable(Reason::Outdated) => "Chromium tabs are closed: Tarn's Chromium is four weeks old. They open again once Tarn updates it.",
             Staleness::Unavailable(Reason::CriticalUpdateWaiting) => "Chromium tabs are closed until Tarn relaunches to install a security update.",
             Staleness::Unavailable(Reason::ChecksOff) => "Chromium tabs are closed because automatic update checks are off.",
             Staleness::Unavailable(Reason::FeedUnverified) => "Chromium tabs are closed: Tarn could not verify an update check for seven days.",

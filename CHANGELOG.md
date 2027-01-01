@@ -463,6 +463,8 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
+- When Tarn's Chromium is too old to run, the message no longer asks you to update while no update is
+  available. It says that Chromium tabs open again once a Tarn update brings a newer one (#310).
 - Letters in the Rune desktop preview on Windows and Linux are no longer drawn too tall for their width,
   which made the whole app look squeezed. The landscape of the first start reaches the right edge.
 - The Rune desktop preview no longer freezes for seconds at the start, when you switch tabs or open a page
