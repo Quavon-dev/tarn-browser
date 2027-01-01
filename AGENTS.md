@@ -777,6 +777,27 @@ Security and privacy
        deprecated-TLS question.
      - It permits no change to a Shield level, no page-to-shell bridge and no new outbound request
        by the shell.
+   - **Outdated Chromium on Windows** (threat model S45, added with the change that builds it). Where
+     Chromium is the only engine, Tarn may offer to keep opening pages after the 28-day limit,
+     under all of these conditions:
+     - Only for the age limit, and only while the last check that verified the signed feed found no
+       newer version. Once a newer version is found, a critical update waits, update checks are off
+       or no check was verified for seven days, pages close as they do without this exception.
+     - It is off by default, and only the user turns it on, from the message that says why pages
+       are closed. It takes a second confirmation, which says that this Chromium has known security
+       holes, that a website could use one to take over the computer, and that another up-to-date
+       browser is safer.
+     - It lasts 24 hours and is then asked again, and it ends for good 14 days after the limit.
+       Both are judged by the clock the limit uses, so setting the time back gains nothing.
+     - While it holds, every window says that the browser is outdated, with a control that ends it
+       in one click. No page can reach or cover that mark.
+     - Never in a private space, a burner tab, a tab an agent controls, a profile at Lockdown or
+       for a site at Lockdown.
+     - It holds for this installation only, is never synced or exported, and no page, extension,
+       agent or setting file can turn it on.
+     - The 28-day limit stays as it is for everyone who does not choose this, and on every client
+       with another engine. It permits no change to a Shield level, to how updates are verified or
+       installed, and no new outbound request by the shell.
 8. **No new or changed connections.** Do not add a request the shell makes, or change the
    receiver, content or frequency of one listed in `PRIVACY.md` ("Connections the browser itself
    makes"). No telemetry, analytics, accounts or crash upload. Exception, decided by the
