@@ -463,6 +463,8 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Fixed
 
+- When Tarn's Chromium is too old to run, the message no longer asks you to update while no update is
+  available. It says that Chromium tabs open again once a Tarn update brings a newer one (#310).
 - Letters in the Rune desktop preview on Windows and Linux are no longer drawn too tall for their width,
   which made the whole app look squeezed. The landscape of the first start reaches the right edge.
 - The Rune desktop preview no longer freezes for seconds at the start, when you switch tabs or open a page
@@ -889,9 +891,10 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Security
 
-- Linux: the libraries Tarn uses to talk to the desktop over D-Bus, zbus 5.19.2 and zvariant 5.15.2, fix
+- Linux: the libraries Tarn uses to talk to the desktop over D-Bus, zbus 5.19.3 and zvariant 5.15.2, fix
   two flaws through which a crafted message could cut Tarn off from D-Bus, use up its memory or make
-  it crash (RUSTSEC-2026-0740, RUSTSEC-2026-0741).
+  it crash (RUSTSEC-2026-0740, RUSTSEC-2026-0741), and a deadlock that could stop a D-Bus service from
+  answering (RUSTSEC-2026-0752).
 - macOS, Windows: Chromium tabs no longer send Google the address, name and hash of files you
   download or a description of the form fields on a page, and no longer ask Google whether you are
   online when a page fails to load. Google already refused the first two, as Tarn has no Google API
