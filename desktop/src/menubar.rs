@@ -74,6 +74,7 @@ use Row::{Again, Bound, Group, Line, List, Run, When};
 const APP: &[Row] = &[
     Run(C::CheckForUpdates),
     When(C::RestartToUpdate),
+    When(C::StopOutdated),
     Line,
     Run(C::Settings),
     Run(C::PrivacySettings),

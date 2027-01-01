@@ -186,6 +186,7 @@ pub fn view(s: &State, m: &OpenMenu, row: usize, glass: bool, p: &Palette) -> Op
     Some(
         list.label(it.title.clone())
             .anchored(format!("beside-{row}"), Side::Right, Align::Start, space::S1)
+            .anchored_in("window")
             .anchored_round()
             .transition(sheet.shows(s, Side::Right, Align::Start))
             .on_escape(|s: &mut State, tx: &mut Tx| {

@@ -326,7 +326,7 @@ fn view(s: &State, cx: &mut rune::Cx<State>) -> El {
     crate::tip::prepare(s, cx, dark);
     let p = &s.palette(dark);
     if views::alone(s) {
-        return root.fill(Color::BLACK).child(views::tab_page(s, t, p));
+        return crate::outdated::over_bar(s, root.fill(Color::BLACK).child(views::tab_page(s, t, p)));
     }
     let ground = views::mini_ground(s, cx.system_reduced_transparency());
     let page = views::tab_page(s, t, p);
@@ -355,7 +355,8 @@ fn view(s: &State, cx: &mut rune::Cx<State>) -> El {
         place.radius(radius::CONTROL).fill(s.secure_ground()).border(1.0, own.line).child(words)
     });
     let body = col().key("mini-body").w_full().h_full().child(el().h(UNDER).w_full().window_drag()).children(said).child(page);
-    root.child(ground).child(body).child(bar).children(crate::menus::render(s, p, &s.at)).children(crate::toast::view(s, s.toast.as_ref()))
+    let root = root.child(ground).child(body).child(bar).children(crate::menus::render(s, p, &s.at)).children(crate::toast::view(s, s.toast.as_ref()));
+    crate::outdated::over_bar(s, root)
 }
 
 #[cfg(test)]
@@ -555,6 +556,24 @@ mod tests {
             assert!(open[2] < button, "{width}: the keys go first, then the words");
             button = open[2];
             assert!(rt.find_by_role("button", "Open in Tarn").is_ok());
+        }
+    }
+
+    #[test]
+    fn it_says_that_chromium_is_outdated_too() {
+        let (mut s, _, tab) = with_mini();
+        s.demo_outdated(28);
+        s.core.continue_chromium(true);
+        s.page_fullscreen = Some(tab);
+        for full in [true, false] {
+            s.page_fullscreen = s.page_fullscreen.filter(|_| full);
+            let mut rt = rune::Runtime::new(s, view, (MIN.0, 480.0), rune::Env::new(true, 1.0));
+            for _ in 0..30 {
+                rt.frame(1.0 / 60.0);
+            }
+            let bar = rt.presented("outdated-bar").unwrap().0;
+            assert!(bar[1] + bar[3] == 480.0 && rt.find_by_role("button", "Stop Using It").is_ok(), "{bar:?}");
+            s = rt.state;
         }
     }
 

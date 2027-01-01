@@ -228,7 +228,8 @@ WebView2 plan and are kept for the security mapping; where they disagree, this s
   `packaging/updates.conf` (embedded at compile time with its Ed25519 key). The signature over the
   feed's exact bytes is checked before parsing; the feed is capped at 64 KiB, the installer at
   512 MiB, and the installer must come over https from this repository's release downloads. A feed
-  listing the running version or a later one counts as verified for the staleness gate; a critical
+  listing the running version or a later one counts as verified for the staleness gate, and one
+  that lists nothing newer lets the user go on past its age limit (threat model S45); a critical
   later one starts the two days. Only a later version is downloaded, into `<data>/updates/<version>`
   (kept across launches while it still verifies; older versions' folders go), and only after its
   length, SHA-256 and Ed25519 signature check out. A toast, Settings › Advanced and the Tarn menu

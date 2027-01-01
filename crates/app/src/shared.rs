@@ -362,10 +362,11 @@ fn updater_reported(report: platform::updater::Report, cx: &mut App) {
     match &report {
         Report::UpToDate | Report::UpdateReady(_) | Report::UpdateAvailable { .. } | Report::CheckEnded(true) => core.update_check.set((false, true)),
         Report::CheckFailed | Report::NightlyUnavailable | Report::CheckEnded(false) => core.update_check.set((false, false)),
-        Report::FeedVerified | Report::CriticalFound => {}
+        Report::FeedVerified | Report::Newest | Report::CriticalFound => {}
     }
     match report {
-        Report::FeedVerified => core.feed_verified(browser_core::now()),
+        Report::FeedVerified => core.feed_verified(browser_core::now(), false),
+        Report::Newest => core.feed_verified(browser_core::now(), true),
         Report::CriticalFound => core.critical_found(browser_core::now()),
         Report::UpdateReady(version) => {
             core.update_ready.replace(Some(version.clone()));

@@ -210,6 +210,7 @@ pub fn popup(s: &State, p: &Palette, height: f32) -> Option<El> {
         .border(1.0, p.card_edge)
         .shadow(10.0, 32.0, p.shadow)
         .anchored(button_key(s, &install), Side::Bottom, Align::Center, space::S2)
+        .anchored_in("window")
         .anchored_margin(space::S4)
         .anchored_round()
         .transition(crate::menus::pop(Side::Bottom, Align::Center));

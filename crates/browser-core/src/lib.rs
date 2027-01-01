@@ -367,6 +367,15 @@ pub struct Core<D: WebsiteData> {
     /// The result of the last `check_chromium`.
     #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     pub chromium_staleness: Cell<staleness::Staleness>,
+    /// Until when the user goes on with an outdated Chromium, as of the last `check_chromium` (S45).
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+    pub chromium_continues: Cell<Option<i64>>,
+    /// When the user last chose that.
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+    chromium_chosen: Cell<Option<i64>>,
+    /// When this build's Chromium was released.
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+    pub chromium_released: Cell<i64>,
     /// The last judged time and the monotonic instant it was judged at.
     #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     judged: Cell<Option<(i64, std::time::Instant)>>,
@@ -406,7 +415,10 @@ impl<D: WebsiteData> Core<D> {
             now(),
             disk.setting(staleness::FEED_VERIFIED).ok().flatten().and_then(|v| v.parse().ok()),
             disk.setting(staleness::CRITICAL_FOUND).ok().flatten().and_then(|v| staleness::stored_critical(&v, staleness::VERSION)),
+            disk.setting(staleness::NEWEST).ok().flatten().as_deref() == Some(staleness::VERSION),
         );
+        #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+        let chosen = disk.setting(staleness::CONTINUED).ok().flatten().and_then(|v| v.parse().ok());
         let default_web_engine =
             disk.setting(site::DEFAULT_WEB_ENGINE).ok().flatten().and_then(|v| WebEngine::parse(&v)).filter(|_| chromium).unwrap_or(WebEngine::WebKit);
         let memory = Store::open_in_memory().expect("in-memory store");
@@ -431,6 +443,12 @@ impl<D: WebsiteData> Core<D> {
             updates: Cell::new(updates),
             #[cfg(any(target_os = "macos", target_os = "linux", windows))]
             chromium_staleness: Cell::new(staleness::Staleness::Unavailable(staleness::Reason::FeedNeverVerified)),
+            #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+            chromium_continues: Cell::new(None),
+            #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+            chromium_chosen: Cell::new(chosen),
+            #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+            chromium_released: Cell::new(staleness::released_at()),
             #[cfg(any(target_os = "macos", target_os = "linux", windows))]
             judged: Cell::new(None),
             burners: RefCell::default(),

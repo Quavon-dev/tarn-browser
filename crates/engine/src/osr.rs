@@ -835,7 +835,7 @@ impl PageState {
             true
         };
         self.failed_load.take();
-        if crate::chromium::outdated() {
+        if crate::chromium::outdated(&self.seat.store, self.lockdown) {
             self.emit(Event::WebEngineOutdated);
             return true;
         }

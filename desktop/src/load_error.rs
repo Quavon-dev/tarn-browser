@@ -5,7 +5,7 @@
 
 use browser_core::load_error::LoadError;
 use browser_core::tabs::TabKey;
-use rune::{Align, El, Transition, col, row};
+use rune::{Align, El, ScrollSpec, Transition, col, row};
 
 use crate::design::{Palette, space};
 use crate::keys::Command;
@@ -20,11 +20,14 @@ pub fn view(s: &State, key: TabKey, p: &Palette) -> Option<El> {
     let front = s.model.active == Some(key);
     let mut ways = row().w_full().pt(space::S4).gap(space::S3).center().flex_wrap();
     let mut card = col().gap(space::S5).w_full().max_w(520.0).px(space::S7);
+    let offers = s.offers_outdated(key);
+    let confirms = offers && s.asks_outdated(key);
     if let Some(error) = error {
         ways = ways.child(action("retry", "Try Again", Look::Main, false, p, move |s, _| s.retry(key)));
         card = card
             .child(head("triangle-alert", p.ink_muted, &error.heading(&site), String::new(), p))
-            .child(body(error.advice().to_owned(), p).align(Align::Center));
+            .child(body(error.advice().to_owned(), p).align(Align::Center))
+            .children((offers && !confirms).then(|| small(browser_core::staleness::OFFER, p).align(Align::Center)));
     } else {
         let why = refused?;
         let file = tab.url.starts_with("file:");
@@ -42,7 +45,12 @@ pub fn view(s: &State, key: TabKey, p: &Palette) -> Option<El> {
             ways.child(action("error-edit", "Edit Address", Look::Plain, false, p, |s, tx| crate::views::run_command(s, Command::EditAddress, tx)))
         };
     }
-    if let Some(words) = error.and_then(LoadError::technical) {
+    if offers {
+        ways = ways.child(action("outdated-ask", "Continue Anyway…", Look::Quiet, s.guarded(), p, move |s, _| s.ask_outdated(key, true)));
+    }
+    if confirms {
+        card = card.child(crate::outdated::confirm(s, key, p));
+    } else if let Some(words) = error.and_then(LoadError::technical) {
         let open = error.is_some_and(|e| e.details);
         ways = ways.child(action("error-details", if open { "Hide Details" } else { "Details" }, Look::Quiet, false, p, move |s, _| {
             if let Some(error) = &mut s.live_mut(key).failed {
@@ -63,6 +71,8 @@ pub fn view(s: &State, key: TabKey, p: &Palette) -> Option<El> {
         .h_full()
         .items_center()
         .pt(above)
+        .pb(space::S7)
+        .scroll(ScrollSpec::default())
         .transition(if s.still() { Transition::none() } else { Transition::opacity() })
         .child(card);
     Some(if alone { page } else { page.fill(p.card) })

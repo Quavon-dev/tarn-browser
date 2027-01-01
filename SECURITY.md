@@ -147,7 +147,8 @@ In scope: everything in this repository on every client, including:
   bundle, the theme and extension catalogs, and the Linux apt and dnf repositories with their
   signing;
 - Tarn shipping an outdated engine where Tarn bundles it: Chromium (CEF) on macOS and Windows. A
-  fixed Chromium vulnerability that a current Tarn release still ships is a Tarn issue.
+  fixed Chromium vulnerability that a current Tarn release still ships is a Tarn issue, also where
+  the user went on with an outdated Chromium on Windows (threat model S45).
 
 Out of scope, report upstream instead:
 

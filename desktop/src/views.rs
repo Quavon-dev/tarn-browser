@@ -399,7 +399,8 @@ pub fn window(s: &State, cx: &mut Cx<State>, (lead, trail): (f32, f32)) -> El {
         .children(crate::extensions::popup(s, &p, cx.window_size().1))
         .children(crate::extensions::ask(s));
     root = root.children(crate::safety::site_card(s, cx, dark).into_iter().flatten()).children(crate::spaces::card(s, dark, cx.window_size().1));
-    root.children(crate::menus::render(s, &p, &s.at)).children(crate::settings::welcome::intro::view(s, cx.window_size()))
+    root = root.children(crate::menus::render(s, &p, &s.at)).children(crate::settings::welcome::intro::view(s, cx.window_size()));
+    crate::outdated::over_bar(s, root)
 }
 
 /// Lets the shortcuts run in the window `root` is of.
@@ -502,6 +503,7 @@ fn perform(s: &mut State, c: Command, tx: &mut Tx) {
         Command::TidyTitles => s.tidy_titles(),
         Command::AiSettings => return crate::settings::show(s, Section::Ai, tx),
         Command::StopAgent => s.stop_agent(tx),
+        Command::StopOutdated => s.stop_outdated(),
         Command::Reader => s.toggle_reader(),
         Command::PictureInPicture => s.picture_in_picture(),
         Command::Screenshot => s.capture(Shot::Visible),

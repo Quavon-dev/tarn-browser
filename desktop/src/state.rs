@@ -460,6 +460,7 @@ pub struct State {
     pub themes: crate::themes::Themes,
     pub backdrop: crate::backdrop::Backdrop,
     pub updates: crate::updates::Updates,
+    pub outdated: crate::outdated::Outdated,
     pub folder_sync: crate::folder_sync::Sync,
     history: std::cell::RefCell<Option<HistoryCache>>,
     pub page_text: crate::page_text::Search,
@@ -543,11 +544,13 @@ pub const SIDEBAR_WIDTH: (f32, f32) = (180.0, 420.0);
 /// Closes Chromium once its build is past security support, as Tarn does: from then every
 /// Chromium request is refused and tabs open in WebKit.
 pub fn check_chromium(core: &Core) {
-    use browser_core::staleness::{Staleness, closes_at, released_at};
+    use browser_core::staleness::{Staleness, closes_at};
     let unavailable = matches!(core.check_chromium(), Staleness::Unavailable(_));
-    let deadline = if unavailable { i64::MIN } else { closes_at(released_at(), core.updates.get()) };
+    let deadline = if unavailable { i64::MIN } else { closes_at(core.chromium_released.get(), core.updates.get()) };
     let judged = core.judged_now();
     engine::chromium::close_in(if unavailable { 0 } else { deadline.saturating_sub(judged) }, deadline);
+    let until = core.chromium_continues.get().unwrap_or(i64::MIN);
+    engine::chromium::continue_in(until.saturating_sub(judged), until);
 }
 
 pub fn now() -> i64 {
@@ -787,6 +790,7 @@ impl State {
             themes: Default::default(),
             backdrop: Default::default(),
             updates: Default::default(),
+            outdated: Default::default(),
             folder_sync: Default::default(),
             history: Default::default(),
             page_text: Default::default(),

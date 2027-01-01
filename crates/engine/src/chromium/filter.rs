@@ -188,7 +188,7 @@ wrap_resource_request_handler! {
 
         // Runs on CEF's IO thread: reads only the snapshot and CEF's own thread-safe objects.
         fn on_before_resource_load(&self, browser: Option<&mut Browser>, _frame: Option<&mut Frame>, request: Option<&mut Request>, callback: Option<&mut Callback>) -> ReturnValue {
-            if super::outdated() {
+            if super::outdated(&self.store, self.lockdown_view) {
                 return ReturnValue::CANCEL;
             }
             let (Some(request), Some(shield)) = (request, shield_for(&self.profile)) else { return ReturnValue::CANCEL };

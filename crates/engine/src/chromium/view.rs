@@ -786,7 +786,7 @@ wrap_request_handler! {
                 return i32::from(refused);
             }
             tab.failed_load.take();
-            if super::outdated() {
+            if super::outdated(&tab.store, self.lockdown_view) {
                 emit(&tab, Event::WebEngineOutdated);
                 return 1;
             }

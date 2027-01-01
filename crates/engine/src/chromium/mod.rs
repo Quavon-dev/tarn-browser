@@ -76,13 +76,32 @@ pub(crate) const PING_WITHOUT_SCRIPT: &str = "Page.getLayoutMetrics";
 
 /// Milliseconds after `START` from which Chromium is closed; a monotonic clock, so setting the
 /// wall clock back does not reopen it. It stops while the Mac sleeps, so the wall-clock deadline
-/// in `CLOSES_AT_WALL` closes it as well.
-static CLOSES_AT: AtomicI64 = AtomicI64::new(i64::MIN);
-static CLOSES_AT_WALL: AtomicI64 = AtomicI64::new(i64::MIN);
+/// beside it closes it as well.
+struct Deadline(AtomicI64, AtomicI64);
+
+static CLOSES: Deadline = Deadline::passed_already();
+/// The same for the pages a user who goes on with an outdated Chromium may still open (S45).
+static CONTINUES: Deadline = Deadline::passed_already();
 static START: std::sync::LazyLock<std::time::Instant> = std::sync::LazyLock::new(std::time::Instant::now);
 
 fn since_start() -> i64 {
     i64::try_from(START.elapsed().as_millis()).unwrap_or(i64::MAX)
+}
+
+impl Deadline {
+    const fn passed_already() -> Self {
+        Self(AtomicI64::new(i64::MIN), AtomicI64::new(i64::MIN))
+    }
+
+    fn set(&self, remaining_ms: i64, wall_deadline_ms: i64) {
+        self.0.store(since_start().saturating_add(remaining_ms.max(0)), Ordering::Relaxed);
+        self.1.store(if remaining_ms <= 0 { i64::MIN } else { wall_deadline_ms }, Ordering::Relaxed);
+    }
+
+    fn passed(&self) -> bool {
+        let wall = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
+        since_start() >= self.0.load(Ordering::Relaxed) || wall >= self.1.load(Ordering::Relaxed)
+    }
 }
 
 /// In `remaining_ms` from now, or at the wall-clock time `wall_deadline_ms`, whichever comes
@@ -90,13 +109,22 @@ fn since_start() -> i64 {
 /// `Event::WebEngineOutdated`; zero or less closes it at once, as it is until the shell first
 /// calls this.
 pub fn close_in(remaining_ms: i64, wall_deadline_ms: i64) {
-    CLOSES_AT.store(since_start().saturating_add(remaining_ms.max(0)), Ordering::Relaxed);
-    CLOSES_AT_WALL.store(if remaining_ms <= 0 { i64::MIN } else { wall_deadline_ms }, Ordering::Relaxed);
+    CLOSES.set(remaining_ms, wall_deadline_ms);
 }
 
-pub(crate) fn outdated() -> bool {
-    let wall = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
-    since_start() >= CLOSES_AT.load(Ordering::Relaxed) || wall >= CLOSES_AT_WALL.load(Ordering::Relaxed)
+/// As `close_in`, for how long the user goes on with a Chromium that `close_in` closed; never for
+/// a store kept in memory or a page at Lockdown.
+pub fn continue_in(remaining_ms: i64, wall_deadline_ms: i64) {
+    CONTINUES.set(remaining_ms, wall_deadline_ms);
+}
+
+/// Whether Chromium is closed for a page of `store`, `lockdown` when it is at Lockdown.
+pub(crate) fn outdated(store: &str, lockdown: bool) -> bool {
+    closed(&CLOSES, &CONTINUES, store, lockdown)
+}
+
+fn closed(closes: &Deadline, continues: &Deadline, store: &str, lockdown: bool) -> bool {
+    closes.passed() && (lockdown || downloads::in_memory(store) || continues.passed())
 }
 
 /// Whether a Chromium view can open for the profile with this UUID now: Chromium is not shut
@@ -161,5 +189,24 @@ mod dispatch_tests {
             assert!(extension_key_dispatch());
         });
         assert!(!extension_key_dispatch());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn going_on_opens_only_stored_pages_and_only_while_it_lasts() {
+        let (over, runs) = (Deadline::passed_already(), Deadline::passed_already());
+        runs.set(60_000, i64::MAX);
+        let every = [("", false), ("a1", false), ("e:3", false), ("", true)];
+        assert_eq!(every.map(|(store, lockdown)| closed(&over, &runs, store, lockdown)), [false, false, true, true]);
+        assert!(every.iter().all(|(store, lockdown)| closed(&over, &over, store, *lockdown)));
+        assert!(every.iter().all(|(store, lockdown)| !closed(&runs, &over, store, *lockdown)));
+        runs.set(60_000, 1);
+        assert!(closed(&over, &runs, "", false), "the wall clock ends it too");
+        runs.set(0, i64::MAX);
+        assert!(closed(&over, &runs, "", false));
     }
 }
