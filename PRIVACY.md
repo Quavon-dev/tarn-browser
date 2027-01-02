@@ -161,7 +161,9 @@ On Windows every tab uses Chromium, and its data lives in `%LOCALAPPDATA%\Tarn\C
 WebKit is the default engine. You can open a tab in Chromium instead, or make Chromium the default
 in Settings › Advanced, while automatic updates are on: Chromium's security fixes reach you only
 through them, and Chromium tabs close when this build's Chromium is 28 days old or no signed update
-check has succeeded for seven days, or none yet on a new install. Before the first Chromium tab,
+check has succeeded for seven days, or none yet on a new install. On Windows the new desktop app
+lets you go on for 24 hours at a time, for at most 14 days, while only the age closed them; that
+choice stays on this computer. Before the first Chromium tab,
 Tarn tells you that Chromium connects to Google. When a profile uses Chromium:
 
 - Chromium's data (cookies, cache, storage) lives in `~/Library/Application Support/Tarn/Chromium`,

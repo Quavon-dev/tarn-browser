@@ -30,6 +30,7 @@ mod native;
 #[cfg(target_os = "linux")]
 mod native_linux;
 mod net;
+mod outdated;
 mod own;
 mod page_bar;
 mod page_text;
@@ -105,6 +106,10 @@ pub fn run() {
     }
     if inspected(std::env::args_os(), std::env::var_os("RUNE_INSPECT_SOCKET").is_some()) {
         eprintln!("tarn: Rune's inspect socket is not available in Tarn.");
+        std::process::exit(2);
+    }
+    if !cfg!(debug_assertions) && staged(std::env::args_os()) {
+        eprintln!("tarn: scenes are for development builds.");
         std::process::exit(2);
     }
     // Before anything is written into the data folder.
@@ -361,6 +366,20 @@ pub fn run() {
                     s.demo_event(engine::Event::CertificateError { url, problem: engine::cert::Problem::Untrusted, chain: Vec::new() });
                 }
             }),
+            ("outdated", |s| {
+                s.demo_tabs();
+                s.demo_outdated(28);
+            }),
+            ("outdated-ask", |s| {
+                s.demo_tabs();
+                s.demo_outdated(28);
+                s.demo_outdated_ask();
+            }),
+            ("outdated-bar", |s| {
+                s.demo_tabs();
+                s.demo_outdated(28);
+                s.core.continue_chromium(true);
+            }),
             ("extension-sign-in", |s| s.demo_sign_in()),
             ("sign-in-waits", |s| {
                 s.demo_sign_in();
@@ -478,6 +497,11 @@ fn inspected(mut args: impl Iterator<Item = std::ffi::OsString>, variable: bool)
     variable || args.any(|a| a == "--inspect-socket")
 }
 
+/// Whether this launch asks for a scene, which puts made-up state over the data it opens.
+fn staged(mut args: impl Iterator<Item = std::ffi::OsString>) -> bool {
+    args.any(|a| a.to_string_lossy().split('=').next() == Some("--scene"))
+}
+
 /// The browser window; in a headless `--snap` scene of Settings, which is a window of its own, that.
 fn window_view(s: &State, cx: &mut rune::Cx<State>) -> rune::El {
     static SETTINGS: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
@@ -529,7 +553,7 @@ pub fn poll_settings(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     if std::mem::take(&mut s.ext.focus_server) {
         tx.focus("extension-server", true);
     }
-    let changed = run_asked(s, tx) | s.check_default_browser() | s.poll_ai_settings();
+    let changed = run_asked(s, tx) | s.outdated_moved() | s.check_default_browser() | s.poll_ai_settings();
     s.poll_shield_card(tx);
     // What Settings waits for wakes the first browser window only.
     if s.checking_updates() || s.tools.card.is_some() {
@@ -637,6 +661,7 @@ fn poll_window(s: &mut State, tx: &mut Tx) -> bool {
             page.set_dark(dark);
         }
     }
+    let outdated = s.poll_outdated();
     let listed = filters::poll(s);
     let pages = web::poll(s) | s.poll_left(tx);
     let recoloured = std::mem::take(&mut s.themes.edge_moved);
@@ -711,7 +736,7 @@ fn poll_window(s: &mut State, tx: &mut Tx) -> bool {
     install_keymap(s, tx);
     menubar::poll(s, tx);
     menus::engine_ask::poll(s, tx);
-    let shown = recoloured || answered || tooled || controlled || extended || dev || themes || switched || slid || hung || said;
+    let shown = outdated || recoloured || answered || tooled || controlled || extended || dev || themes || switched || slid || hung || said;
     shown || back || listed || pages || asked || shelf || toast.is_some_and(|left| left.is_zero())
 }
 
@@ -749,11 +774,13 @@ mod tests {
     }
 
     #[test]
-    fn the_inspect_socket_is_refused_by_flag_and_by_variable() {
+    fn the_inspect_socket_and_scenes_are_found_in_every_form() {
         let args = |list: &[&str]| list.iter().map(std::ffi::OsString::from).collect::<Vec<_>>().into_iter();
         assert!(super::inspected(args(&["tarn", "--scene", "tabs", "--inspect-socket", "/tmp/s"]), false));
         assert!(super::inspected(args(&["tarn"]), true));
         assert!(!super::inspected(args(&["tarn", "--snap", "out.png"]), false));
+        assert!(super::staged(args(&["tarn", "--scene", "tabs"])) && super::staged(args(&["tarn", "--scene=tabs"])));
+        assert!(!super::staged(args(&["tarn", "--snap", "out.png", "https://a.test/?--scene"])));
     }
 
     #[cfg(not(target_os = "macos"))]

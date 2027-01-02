@@ -271,7 +271,7 @@ impl Checker {
             }
         };
         if checked.current {
-            (self.report)(Report::FeedVerified);
+            (self.report)(if checked.offer.is_some() { Report::FeedVerified } else { Report::Newest });
         }
         let Some(offer) = checked.offer else {
             if manual {

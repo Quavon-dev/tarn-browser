@@ -1059,7 +1059,11 @@ impl Engine {
 /// Opens `url` in Chromium. `Ok(None)` where Chromium cannot show it, which on the Mac leaves it to
 /// WebKit; `Err` while Chromium opens the profile's store, after which it is asked for again.
 fn chromium(s: &State, key: TabKey, url: &str) -> Result<Option<Page>, Readiness> {
-    let Some(profile) = s.profile_of(key).filter(|_| s.engine.started && !stale(&s.core)) else { return Ok(None) };
+    let Some(profile) =
+        s.profile_of(key).filter(|_| s.engine.started && (!stale(&s.core) || s.core.chromium_continues.get().is_some() && s.continues_in(key, url)))
+    else {
+        return Ok(None);
+    };
     if !s.engine.open_profile(&s.core, profile.0, profile.1) {
         return Ok(None);
     }
@@ -1103,13 +1107,15 @@ fn opening<'a>(s: &State, key: TabKey, profile: (bool, Id), seat: Seat, url: &'a
     Opening { seat, url, by: opened_by(s, key), size, ext, rules, sink: engine.page_sink(route, key, |e| Msg::Osr(Box::new(e))), downloads }
 }
 
-fn stale(core: &crate::state::Core) -> bool {
+pub fn stale(core: &crate::state::Core) -> bool {
     matches!(core.chromium_staleness.get(), browser_core::staleness::Staleness::Unavailable(_))
 }
 
 /// Why no page can open where Chromium is the only engine.
-fn unavailable(s: &State) -> LoadError {
-    if stale(&s.core) {
+fn unavailable(s: &State, key: TabKey) -> LoadError {
+    if s.core.chromium_continues.get().is_some() && s.model.tab(key).is_some_and(|t| !s.continues_in(key, &t.url)) {
+        browser_core::staleness::STAYS_CLOSED.into()
+    } else if stale(&s.core) {
         s.core.chromium_staleness.get().message().into()
     } else if let Some(why) = s.engine.refused {
         not_started(why).into()
@@ -1154,6 +1160,7 @@ fn rules(s: &State, key: TabKey, (private, profile): (bool, Id), url: &str) -> R
         lockdown: s.core.level(private, profile, parsed.as_ref()).is_none_or(|level| level == shield::ShieldLevel::Lockdown),
         file: parsed.is_some_and(|url| s.opened_file(key, &url)),
         refuse_passkeys: agent_gate.is_some(),
+        stays_closed: agent_gate.is_some(),
         agent_gate: agent_gate.or_else(|| s.auth_gate(key)),
         refuse_downloads: false,
         site_scripts: scripts.iter().map(|(host, js)| engine::page_scripts::site_script(host, js)).collect(),
@@ -1694,7 +1701,7 @@ pub fn poll(s: &mut State) -> bool {
             _ if refused.is_some() => None,
             WebEngine::Chromium => match chromium(s, key, if url.is_empty() { "about:blank" } else { &url }) {
                 Ok(None) if !crate::native::WEBKIT => {
-                    s.live_mut(key).failed = Some(unavailable(s));
+                    s.live_mut(key).failed = Some(unavailable(s, key));
                     s.sync();
                     changed = true;
                     continue;
@@ -2518,7 +2525,7 @@ mod tests {
     /// the tab says just that.
     fn or_not_started(s: &State, key: TabKey, with_webkit: bool) -> bool {
         let live = &s.live[&key];
-        if crate::native::WEBKIT { with_webkit } else { live.failed == Some(unavailable(s)) && live.safety.stopped.is_none() }
+        if crate::native::WEBKIT { with_webkit } else { live.failed == Some(unavailable(s, key)) && live.safety.stopped.is_none() }
     }
 
     #[test]
@@ -3201,7 +3208,7 @@ mod tests {
         s.core.profiles.borrow_mut().clear();
         let plain = rules(&s, key, profile, "https://a.test/");
         assert!(plain.lockdown, "the level of a profile that is not open is unknown");
-        assert!(!plain.refuse_passkeys && !plain.file && plain.agent_gate.is_none());
+        assert!(!plain.refuse_passkeys && !plain.stays_closed && !plain.file && plain.agent_gate.is_none());
         // On the Mac a test has no WebKit to open a profile with.
         if s.engine.open_profile(&s.core, profile.0, profile.1) {
             assert!(!rules(&s, key, profile, "https://a.test/").lockdown);
@@ -3211,7 +3218,7 @@ mod tests {
         s.model.agent_profile = Some(profile.1);
         let held = rules(&s, key, profile, "https://b.test/");
         let gate = held.agent_gate.unwrap();
-        assert!(held.refuse_passkeys && !gate(&Url::parse("https://b.test/").unwrap()), "without a session nothing passes");
+        assert!(held.refuse_passkeys && held.stays_closed && !gate(&Url::parse("https://b.test/").unwrap()), "without a session nothing passes");
     }
 
     #[cfg(any(windows, feature = "chromium-pages"))]

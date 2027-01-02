@@ -166,8 +166,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         content = content.child(b);
     }
     let title = row().key("settings-title").h(size::HEADER).w_full().center().window_drag().child(text(section.label()).font(STRONG).color(p.ink));
-    row()
-        .key("settings")
+    let root = row()
+        .key("window")
         .w_full()
         .h_full()
         .fill(grounds(p).0)
@@ -185,7 +185,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .child(col().grow(1.0).w_full().min_h(0.0).items_center().scroll(ScrollSpec::default()).scroll_edge_fade(space::S7).child(content)),
         )
         .children(crate::toast::view(s, s.settings_toast.as_ref()))
-        .children(crate::menus::render(s, p, "settings"))
+        .children(crate::menus::render(s, p, "settings"));
+    crate::outdated::over_bar(s, root)
 }
 
 fn blocks(s: &State, section: Section, dark: bool, p: &Palette) -> Vec<El> {

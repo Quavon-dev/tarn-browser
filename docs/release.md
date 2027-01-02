@@ -385,7 +385,9 @@ along, unless the latest release's names a newer tag. Either way the script must
 `SHA256SUMS` attested for the tag it names, by `release.yml` run from that tag or `main` on a
 GitHub-hosted runner (`scripts/attestation.sh`). Windows still needs a release with its own files
 within 28 days of each Chromium update, since the staleness gate also closes Chromium by its age;
-an engine update is one.
+an engine update is one. Users of the Rune desktop shell may go on for 14 more days (threat model
+S45), but not once a release is in the feed: one that does not bring a newer Chromium closes their
+pages until they install it, and then the 14 days still count from the same limit.
 `scripts/sign-windows.ps1 -Check` checks a release feed by hand; the authority is the client's own verification (`crates/platform/src/updater/windows.rs`). `scripts/sign-windows.test.ps1` (run by the
 `windows` CI job) checks the Ed25519 verification against RFC 8032's test vectors and the feed
 format.

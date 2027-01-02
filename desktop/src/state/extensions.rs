@@ -734,6 +734,16 @@ impl State {
         self.ext.running.remove(&profile);
     }
 
+    /// Starts what runs of every profile again, whose own pages were refused or have to close. The
+    /// tabs stay with what was typed in them; some extensions reach them again only once reloaded.
+    pub fn reopen_extensions(&mut self) {
+        for profile in self.ext.opened.clone() {
+            self.stop_extensions(profile);
+            self.ext.opened.remove(&profile);
+            self.open_extensions(profile);
+        }
+    }
+
     /// Starts what runs of a profile again, on the store the profile has now.
     pub(super) fn renew_extensions(&mut self, profile: Id) {
         if self.ext.opened.contains(&profile) {
@@ -2775,6 +2785,29 @@ mod tests {
         s.developer_profile();
         assert!(s.delete_profile(profile));
         assert!(s.rt().loaded(profile, &id).is_none() && s.ext.verified.is_empty());
+    }
+
+    #[test]
+    fn an_outdated_chromium_opened_again_or_closed_starts_extensions_again() {
+        for ends in [false, true] {
+            let (mut s, _) = vault();
+            let profile = s.model.profile().unwrap().1;
+            s.demo_outdated(28);
+            s.core.continue_chromium(true);
+            if ends {
+                s.poll_outdated();
+                s.demo_extension();
+                s.stop_outdated();
+            }
+            let id = s.ext.open.clone().unwrap();
+            s.ext.opened.insert(profile);
+            s.new_tab("https://a.test/");
+            let key = s.model.active.unwrap();
+            s.pages.insert(key, crate::web::tests_page());
+            assert!(s.rt().loaded(profile, &id).is_some() && s.poll_outdated());
+            assert_eq!(s.pages.contains_key(&key), !ends, "an open page keeps what was typed in it");
+            assert!(s.rt().loaded(profile, &id).is_none() && s.ext.verified.is_empty() && !s.ext.opened.contains(&profile), "to be read again");
+        }
     }
 
     #[test]

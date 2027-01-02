@@ -318,7 +318,11 @@ pub fn command(s: &mut State, c: C, tx: &mut Tx) -> bool {
 }
 
 fn view(s: &State, cx: &mut rune::Cx<State>) -> El {
-    let root = views::actions(col().key("window").w_full().h_full());
+    views::actions(crate::outdated::over_bar(s, content(s, cx)))
+}
+
+fn content(s: &State, cx: &mut rune::Cx<State>) -> El {
+    let root = col().key("window").w_full().h_full();
     let Some(t) = s.mini.as_ref().and_then(|_| s.active_tab()) else { return root };
     let dark = views::is_dark(s, cx);
     cx.press_on_return();
@@ -555,6 +559,24 @@ mod tests {
             assert!(open[2] < button, "{width}: the keys go first, then the words");
             button = open[2];
             assert!(rt.find_by_role("button", "Open in Tarn").is_ok());
+        }
+    }
+
+    #[test]
+    fn it_says_that_chromium_is_outdated_too() {
+        let (mut s, _, tab) = with_mini();
+        s.demo_outdated(28);
+        s.core.continue_chromium(true);
+        s.page_fullscreen = Some(tab);
+        for full in [true, false] {
+            s.page_fullscreen = s.page_fullscreen.filter(|_| full);
+            let mut rt = rune::Runtime::new(s, view, (MIN.0, 480.0), rune::Env::new(true, 1.0));
+            for _ in 0..30 {
+                rt.frame(1.0 / 60.0);
+            }
+            let bar = rt.presented("outdated-bar").unwrap().0;
+            assert!(bar[1] + bar[3] == 480.0 && rt.find_by_role("button", "Stop Using It").is_ok(), "{bar:?}");
+            s = rt.state;
         }
     }
 

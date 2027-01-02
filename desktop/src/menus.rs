@@ -645,6 +645,7 @@ pub fn render(s: &State, p: &Palette, window: &str) -> Vec<El> {
     let p = &p;
     let mut list = list
         .anchored_fit(anchor, m.side, m.align, if m.side == Side::Right { space::BESIDE } else { space::S2 })
+        .anchored_in("window")
         .anchored_round()
         .transition(sheet.shows(s, m.side, m.align))
         // Not a modal: Rune hides a page in Chromium's own view behind a modal, while it cuts an

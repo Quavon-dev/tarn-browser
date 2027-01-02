@@ -279,6 +279,7 @@ impl State {
             Command::ImportBookmarks => self.import_refused().is_none() && self.library.import.running().is_none(),
             Command::ExportBookmarks => self.saved_profile().is_some(),
             Command::StopAgent => self.agent_active(),
+            Command::StopOutdated => self.core.chromium_continues.get().is_some(),
             Command::ClosePrivateSpace => self.model.private_to_close().is_some(),
             _ => true,
         }

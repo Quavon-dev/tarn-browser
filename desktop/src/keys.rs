@@ -42,6 +42,7 @@ pub enum Command {
     TidyTitles,
     AiSettings,
     StopAgent,
+    StopOutdated,
     Inspector,
     /// Only macOS lets Tarn place Chromium's inspector.
     #[cfg(target_os = "macos")]
@@ -382,6 +383,7 @@ const UNBOUND: &[Spec] = &[
     Spec { command: Command::TidyTitles, id: "tarn.tidy-titles", title: "Tidy Tab Titles…", group: "Assistant", default: "" },
     Spec { command: Command::AiSettings, id: "tarn.ai-settings", title: "AI Settings", group: "Assistant", default: "" },
     Spec { command: Command::StopAgent, id: "tarn.stop-agent", title: "Stop the Agent Using Tarn", group: "Assistant", default: "" },
+    Spec { command: Command::StopOutdated, id: "tarn.stop-outdated", title: "Stop Using the Outdated Browser", group: "Window", default: "" },
     Spec { command: Command::PrivateWindow, id: "tarn.private-window", title: "New Private Window", group: "Window", default: "" },
     #[cfg(target_os = "macos")]
     Spec { command: Command::NewChromiumWindow, id: "tarn.new-chromium-window", title: "New Chromium Window", group: "Window", default: "" },

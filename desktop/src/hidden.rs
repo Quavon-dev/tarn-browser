@@ -101,11 +101,16 @@ impl State {
         let site_for = browser_core::site::site_for(rt.profile.clone(), rt.overrides.clone(), rt.rules.clone(), self.core.sets.clone());
         let site = site_for(url);
         if let Some(seat) = crate::native::seat(data) {
+            // Nobody sees this page, so going on with an outdated Chromium does not reach it (S45).
+            if crate::web::stale(&self.core) {
+                return None;
+            }
             let rules = Rules {
                 lockdown: site.level == ShieldLevel::Lockdown,
                 agent_gate: Some(gate),
                 refuse_downloads: true,
                 refuse_passkeys: true,
+                stays_closed: true,
                 ..Default::default()
             };
             let (by, size) = (By::Page(None), (SIZE.0 as f32, SIZE.1 as f32));

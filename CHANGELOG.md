@@ -8,6 +8,11 @@ All notable changes to Tarn are documented in this file. The format is based on
 
 ### Added
 
+- On Windows the new desktop app can go on when its Chromium is too old and no newer Tarn is out yet.
+  The message that pages are closed offers Continue Anyway, asks a second time and says what the risk
+  is: known security holes that a website could use to take over the computer. It lasts 24 hours, for
+  at most two weeks, and a bar in every window says so and ends it with one click. Private spaces,
+  burner tabs, agents and sites at Lockdown stay closed.
 - The Rune desktop preview fills saved passwords in WebKit tabs on the Mac, as Tarn does today. Turn on
   AutoFill passwords in Settings › Privacy & Shield, then click a login field or use Fill Password in
   the command palette or the Edit menu. Each fill asks for Touch ID or your login password.

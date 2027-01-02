@@ -1076,6 +1076,7 @@ fn hover_card(s: &State, dark: bool) -> Option<El> {
         .py(space::S4)
         .gap(space::S1)
         .anchored(anchor, Side::Right, Align::Start, space::BESIDE)
+        .anchored_in("window")
         .transition(sheet_pop(s, Side::Right, Align::Start))
         .children(s.bar.shot.as_ref().map(|shot| {
             let (w, h) = shot.size();
@@ -1149,7 +1150,11 @@ fn style_picker(s: &State, dark: bool) -> Option<El> {
             }
         });
     let emoji = row().h(size::BUTTON).px(space::S4).radius(radius::CONTROL).fill(p.hover).center_y().child(field);
-    Some(panel.child(emoji).anchored(anchor, Side::Right, Align::Start, space::BESIDE).anchored_round().transition(sheet_pop(s, Side::Right, Align::Start)))
+    Some(panel.child(emoji).anchored(anchor, Side::Right, Align::Start, space::BESIDE).anchored_in("window").anchored_round().transition(sheet_pop(
+        s,
+        Side::Right,
+        Align::Start,
+    )))
 }
 
 #[cfg(test)]

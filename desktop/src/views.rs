@@ -372,7 +372,7 @@ pub fn window(s: &State, cx: &mut Cx<State>, (lead, trail): (f32, f32)) -> El {
         }
     };
     let mut root = col().key("window").w_full().h_full().overlay_target(DRAGGED).gradient(p.backdrop, p.backdrop_to);
-    root = actions(root.child(body.mount_whole()));
+    root = root.child(body.mount_whole());
     if !cfg!(target_os = "macos") {
         root = root.on_button(|s: &mut State, button: rune::PointerButton, _: &mut Tx| {
             let step = matches!(button, rune::PointerButton::Back | rune::PointerButton::Forward);
@@ -393,13 +393,15 @@ pub fn window(s: &State, cx: &mut Cx<State>, (lead, trail): (f32, f32)) -> El {
     if let Some(edit) = &s.address {
         root = root.child(address_suggestions(s, edit, &p, dark));
     }
+    let high = cx.window_size().1 - crate::outdated::taken(s);
     root = root
         .children(crate::library::quick_links::card(s, dark))
         .children(crate::reader::card(s, dark))
-        .children(crate::extensions::popup(s, &p, cx.window_size().1))
+        .children(crate::extensions::popup(s, &p, high))
         .children(crate::extensions::ask(s));
-    root = root.children(crate::safety::site_card(s, cx, dark).into_iter().flatten()).children(crate::spaces::card(s, dark, cx.window_size().1));
-    root.children(crate::menus::render(s, &p, &s.at)).children(crate::settings::welcome::intro::view(s, cx.window_size()))
+    root = root.children(crate::safety::site_card(s, cx, dark).into_iter().flatten()).children(crate::spaces::card(s, dark, high));
+    root = root.children(crate::menus::render(s, &p, &s.at)).children(crate::settings::welcome::intro::view(s, cx.window_size()));
+    actions(crate::outdated::over_bar(s, root))
 }
 
 /// Lets the shortcuts run in the window `root` is of.
@@ -502,6 +504,7 @@ fn perform(s: &mut State, c: Command, tx: &mut Tx) {
         Command::TidyTitles => s.tidy_titles(),
         Command::AiSettings => return crate::settings::show(s, Section::Ai, tx),
         Command::StopAgent => s.stop_agent(tx),
+        Command::StopOutdated => s.stop_outdated(),
         Command::Reader => s.toggle_reader(),
         Command::PictureInPicture => s.picture_in_picture(),
         Command::Screenshot => s.capture(Shot::Visible),

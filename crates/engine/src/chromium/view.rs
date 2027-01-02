@@ -786,7 +786,7 @@ wrap_request_handler! {
                 return i32::from(refused);
             }
             tab.failed_load.take();
-            if super::outdated() {
+            if super::outdated(&tab.store, self.lockdown_view) {
                 emit(&tab, Event::WebEngineOutdated);
                 return 1;
             }
@@ -936,7 +936,7 @@ wrap_request_handler! {
                 _ => None,
             };
             let store = tab(self.id).map(|t| t.store.clone()).unwrap_or_default();
-            Some(super::filter::TarnFilter::of(hold, self.profile.clone(), store, self.lockdown_view, (is_download == 1).then_some(Some(self.id)), request.as_deref()))
+            Some(super::filter::TarnFilter::of(hold, self.profile.clone(), store, (self.lockdown_view, false), (is_download == 1).then_some(Some(self.id)), request.as_deref()))
         }
 
         fn on_open_urlfrom_tab(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, target_url: Option<&CefString>, target_disposition: WindowOpenDisposition, user_gesture: i32) -> i32 {

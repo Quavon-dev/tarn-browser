@@ -128,12 +128,13 @@ impl State {
 
     fn update_reported(&mut self, report: Report) {
         let turn = self.in_settings;
-        if !matches!(report, Report::FeedVerified | Report::CriticalFound) {
+        if !matches!(report, Report::FeedVerified | Report::Newest | Report::CriticalFound) {
             self.updates.checking = false;
             self.in_settings = std::mem::take(&mut self.updates.from_settings) && self.settings_open();
         }
         match report {
-            Report::FeedVerified => self.core.feed_verified(now()),
+            Report::FeedVerified => self.core.feed_verified(now(), false),
+            Report::Newest => self.core.feed_verified(now(), true),
             Report::CriticalFound => self.core.critical_found(now()),
             Report::UpdateReady(version) => {
                 self.offer(format!("Tarn {version} is ready to install"), "Restart to Update", State::restart_to_update);

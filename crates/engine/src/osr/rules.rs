@@ -304,7 +304,7 @@ mod tests {
         let (page, heard) = page_of(Rules::default());
         page.held.replace(Some((STANDARD.into(), false)));
         let id = listed(page.clone());
-        super::super::Gate::new(id, page.seat.clone(), false).on_render_process_terminated(None, TerminationStatus::PROCESS_CRASHED, 0, None);
+        super::super::Gate::new(id, page.seat.clone(), false, false).on_render_process_terminated(None, TerminationStatus::PROCESS_CRASHED, 0, None);
         page.start(false);
         assert!(matches!(heard.borrow()[..], [Event::ContentProcessTerminated]));
         assert!(page.shell_load.borrow().is_none());

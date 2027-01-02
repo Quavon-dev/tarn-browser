@@ -412,7 +412,14 @@ pub fn card(s: &State, dark: bool, height: f32) -> Option<El> {
     let cancel = page_bar::action("space-cancel", "Cancel", vec![page_bar::words("Cancel", p)], p, |s, _| s.leave_card(Overlay::Space));
     let actions = row().px(space::S5).gap(space::S2).child(spacer()).child(cancel).child(save);
     let (at, side, align) = anchor(s);
-    Some(card.child(body).child(actions).anchored_fit(at, side, align, space::S4).anchored_round().transition(menus::sheet_pop(s, side, align)))
+    Some(
+        card.child(body)
+            .child(actions)
+            .anchored_fit(at, side, align, space::S4)
+            .anchored_in("window")
+            .anchored_round()
+            .transition(menus::sheet_pop(s, side, align)),
+    )
 }
 
 /// Says what a space file brings before anything is added.

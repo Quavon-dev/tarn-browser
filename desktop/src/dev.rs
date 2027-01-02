@@ -114,6 +114,13 @@ pub struct Dev {
     found: Channel,
 }
 
+impl Dev {
+    /// Judges anew whether each page's inspector may be open, and closes those that may not.
+    pub fn look_again(&mut self) {
+        self.seen.clear();
+    }
+}
+
 /// Where the last whole row of `line`'s first `LINE_MAX` characters ends, wrapped at `columns`.
 fn whole_rows(line: &[char], columns: usize) -> usize {
     let (mut row, mut word) = (0, 0);
@@ -186,7 +193,7 @@ impl State {
     /// Whether the inspector is offered on the tab, for the page's menu too.
     pub fn offers_inspector(&self, key: TabKey) -> bool {
         let webkit = self.tab(key).is_some_and(|t| t.engine == store::WebEngine::WebKit);
-        offers_inspector(self.inspectable(key), webkit, key.private)
+        offers_inspector(self.inspectable(key), webkit, key.private) && self.core.chromium_continues.get().is_none()
     }
 
     /// Whether the developer tools may look into the page.
@@ -201,7 +208,7 @@ impl State {
             return self.tools_are_off();
         }
         if !self.offers_inspector(key) {
-            return self.show_toast(PRIVATE);
+            return self.show_toast(if self.core.chromium_continues.get().is_some() { "Not available while the browser is outdated" } else { PRIVATE });
         }
         let Some(page) = self.pages.get(&key) else { return };
         match (page.osr(), page.webkit(), at) {
@@ -244,7 +251,7 @@ impl State {
         if DEVELOPER.on(&self.core.disk) != on {
             return;
         }
-        self.dev.seen.clear();
+        self.dev.look_again();
         if !on {
             (self.dev.preset, self.dev.measure) = (None, None);
             self.dev.panes.clear();
@@ -992,6 +999,16 @@ mod tests {
         s.poll_page_keys(&mut tx);
         assert!(!s.page_takes_keys());
         assert!(s.close_shelf() && s.page_takes_keys());
+    }
+
+    #[test]
+    fn an_open_inspector_is_judged_anew_once_an_outdated_chromium_goes_on() {
+        let mut s = fresh();
+        s.new_tab("https://a.test/");
+        s.demo_outdated(28);
+        s.dev.seen.insert(s.model.active.unwrap(), Seen::default());
+        s.core.continue_chromium(true);
+        assert!(s.poll_outdated() && s.dev.seen.is_empty());
     }
 
     #[test]

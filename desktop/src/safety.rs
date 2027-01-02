@@ -677,7 +677,10 @@ pub fn site_card(s: &State, cx: &Cx<State>, dark: bool) -> [Option<El>; 2] {
     let (wide, height) = cx.window_size();
     let room = wide - cx.chrome_insets().trailing.max(s.buttons.get());
     let meets = cx.layout("sidebar-rail").is_some_and(|[x, _, w, _]| x + w + space::S6 + size::SITE_CARD > room);
-    with_its_blur(s, open_site_card(s, dark, height, if meets { size::HEADER } else { size::SITE_CARD_TOP }, cx.layout("site-card")))
+    with_its_blur(
+        s,
+        open_site_card(s, dark, height - crate::outdated::taken(s), if meets { size::HEADER } else { size::SITE_CARD_TOP }, cx.layout("site-card")),
+    )
 }
 
 pub fn with_its_blur(s: &State, card: Option<El>) -> [Option<El>; 2] {
@@ -870,6 +873,7 @@ fn open_site_card(s: &State, dark: bool, height: f32, top: f32, rect: Option<[f3
             .focusable(true)
             .w(size::SITE_CARD)
             .anchored(anchor, side, Align::Start, gap)
+            .anchored_in("window")
             .anchored_margin(margin)
             .anchored_round()
             .transition(crate::menus::pop(side, Align::Start))

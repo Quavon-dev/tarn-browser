@@ -62,6 +62,8 @@ pub fn lists_current<'a>(versions: impl IntoIterator<Item = &'a str>, running: &
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Report {
     FeedVerified,
+    /// Windows: as `FeedVerified`, and the feed lists nothing newer.
+    Newest,
     CriticalFound,
     /// Windows: the installer of this version is downloaded and verified.
     UpdateReady(String),
