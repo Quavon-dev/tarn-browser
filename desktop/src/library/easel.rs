@@ -112,6 +112,12 @@ impl State {
         self.live_load(url, true);
     }
 
+    pub fn end_live_clips(&mut self) {
+        if let Some(c) = &mut self.library.easel {
+            c.live = None;
+        }
+    }
+
     fn live(&mut self) -> Option<&mut Live> {
         self.library.easel.as_mut()?.live.as_mut()
     }

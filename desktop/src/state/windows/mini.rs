@@ -318,7 +318,11 @@ pub fn command(s: &mut State, c: C, tx: &mut Tx) -> bool {
 }
 
 fn view(s: &State, cx: &mut rune::Cx<State>) -> El {
-    let root = views::actions(col().key("window").w_full().h_full());
+    views::actions(crate::outdated::over_bar(s, content(s, cx)))
+}
+
+fn content(s: &State, cx: &mut rune::Cx<State>) -> El {
+    let root = col().key("window").w_full().h_full();
     let Some(t) = s.mini.as_ref().and_then(|_| s.active_tab()) else { return root };
     let dark = views::is_dark(s, cx);
     cx.press_on_return();
@@ -326,7 +330,7 @@ fn view(s: &State, cx: &mut rune::Cx<State>) -> El {
     crate::tip::prepare(s, cx, dark);
     let p = &s.palette(dark);
     if views::alone(s) {
-        return crate::outdated::over_bar(s, root.fill(Color::BLACK).child(views::tab_page(s, t, p)));
+        return root.fill(Color::BLACK).child(views::tab_page(s, t, p));
     }
     let ground = views::mini_ground(s, cx.system_reduced_transparency());
     let page = views::tab_page(s, t, p);
@@ -355,8 +359,7 @@ fn view(s: &State, cx: &mut rune::Cx<State>) -> El {
         place.radius(radius::CONTROL).fill(s.secure_ground()).border(1.0, own.line).child(words)
     });
     let body = col().key("mini-body").w_full().h_full().child(el().h(UNDER).w_full().window_drag()).children(said).child(page);
-    let root = root.child(ground).child(body).child(bar).children(crate::menus::render(s, p, &s.at)).children(crate::toast::view(s, s.toast.as_ref()));
-    crate::outdated::over_bar(s, root)
+    root.child(ground).child(body).child(bar).children(crate::menus::render(s, p, &s.at)).children(crate::toast::view(s, s.toast.as_ref()))
 }
 
 #[cfg(test)]

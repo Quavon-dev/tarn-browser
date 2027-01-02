@@ -1067,7 +1067,7 @@ impl State {
         self.browse_next(next);
     }
 
-    fn browse_skipped(&mut self) {
+    pub fn browse_skipped(&mut self) {
         let Some(run) = self.assistant.browsing.as_mut() else { return };
         let next = run.browse.skipped();
         self.browse_next(next);

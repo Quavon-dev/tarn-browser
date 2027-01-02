@@ -372,7 +372,7 @@ pub fn window(s: &State, cx: &mut Cx<State>, (lead, trail): (f32, f32)) -> El {
         }
     };
     let mut root = col().key("window").w_full().h_full().overlay_target(DRAGGED).gradient(p.backdrop, p.backdrop_to);
-    root = actions(root.child(body.mount_whole()));
+    root = root.child(body.mount_whole());
     if !cfg!(target_os = "macos") {
         root = root.on_button(|s: &mut State, button: rune::PointerButton, _: &mut Tx| {
             let step = matches!(button, rune::PointerButton::Back | rune::PointerButton::Forward);
@@ -400,7 +400,7 @@ pub fn window(s: &State, cx: &mut Cx<State>, (lead, trail): (f32, f32)) -> El {
         .children(crate::extensions::ask(s));
     root = root.children(crate::safety::site_card(s, cx, dark).into_iter().flatten()).children(crate::spaces::card(s, dark, cx.window_size().1));
     root = root.children(crate::menus::render(s, &p, &s.at)).children(crate::settings::welcome::intro::view(s, cx.window_size()));
-    crate::outdated::over_bar(s, root)
+    actions(crate::outdated::over_bar(s, root))
 }
 
 /// Lets the shortcuts run in the window `root` is of.

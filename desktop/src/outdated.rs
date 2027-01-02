@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use browser_core::staleness;
 use browser_core::tabs::TabKey;
 use rune::{El, col, el, row, spacer, text};
+use shield::ShieldLevel;
 
 use crate::design::{Palette, radius, space, text as type_};
 use crate::icons::glyph;
@@ -40,7 +41,8 @@ impl State {
     /// Whether an outdated Chromium may show `url` in this tab once the user goes on with it.
     pub fn continues_in(&self, key: TabKey, url: &str) -> bool {
         let agent = self.model.agent_profile.is_some() || self.agent_gate(key).is_some();
-        let level = url::Url::parse(url).map_or(shield::ShieldLevel::Lockdown, |url| self.url_level(key, &url));
+        let own = self.profile_of(key).and_then(|(private, id)| self.core.level(private, id, None)).unwrap_or(ShieldLevel::Lockdown);
+        let level = if own == ShieldLevel::Lockdown { own } else { url::Url::parse(url).map_or(ShieldLevel::Lockdown, |url| self.url_level(key, &url)) };
         staleness::continues_in(key.private, agent, level)
     }
 
@@ -91,7 +93,7 @@ impl State {
     }
 
     /// Opens the closed pages once the user goes on, and closes every page once that ends, those of
-    /// extensions included.
+    /// extensions included, and stops the downloads. Hidden pages from before go either way.
     pub fn poll_outdated(&mut self) -> bool {
         if self.outdated.held && self.outdated.looked.is_none_or(|at| at.elapsed() >= LOOK) {
             self.outdated.looked = Some(Instant::now());
@@ -104,8 +106,14 @@ impl State {
         self.outdated.asked = None;
         if !holds {
             self.stop_outdated();
+            crate::web::settle_downloads(self, |_| true);
+            for profile in self.library.transfers.iter().map(|t| t.profile).collect::<std::collections::HashSet<_>>() {
+                self.fail_transfers(profile, false);
+            }
         }
         self.each_window(|s| {
+            s.end_live_clips();
+            s.browse_skipped();
             // Closes the developer tools, which Chromium shows in a window without the bar.
             s.dev.look_again();
             for key in s.live.keys().copied().collect::<Vec<_>>() {
@@ -201,7 +209,6 @@ pub fn over_bar(s: &State, root: El) -> El {
 #[cfg(test)]
 mod tests {
     use rune::{Env, Runtime};
-    use shield::ShieldLevel;
 
     use super::*;
 
@@ -262,6 +269,26 @@ mod tests {
         assert!(!s.offers_outdated(key) && s.continues_in(key, "https://b.test/"), "only the site at Lockdown");
         s.model.agent_profile = s.profile_of(key).map(|(_, id)| id);
         assert!(!s.continues_in(key, "https://b.test/"));
+        s.model.agent_profile = None;
+        s.set_shield(ShieldLevel::Lockdown);
+        s.site_shield(Some(ShieldLevel::Standard));
+        assert_eq!(s.url_level(key, &"https://a.test/".parse().unwrap()), ShieldLevel::Standard);
+        assert!(!s.continues_in(key, "https://a.test/"), "a profile at Lockdown, whatever its sites have");
+    }
+
+    #[test]
+    fn a_hidden_page_from_before_goes_when_going_on_starts() {
+        let Some(mut s) = closed(28) else { return };
+        let (_, profile) = s.model.profile().unwrap();
+        let png = engine::favicon::png_from_premultiplied(8, 8, vec![255; 256]).unwrap();
+        browser_core::easel::add_clip(&s.core.disk, profile, png, "https://a.test/").unwrap();
+        let easel = s.core.disk.easels(profile).unwrap()[0].id;
+        let clip = s.core.disk.easel_items(profile, easel).unwrap()[0].id;
+        browser_core::easel::set_live(&s.core.disk, profile, clip, true).unwrap();
+        s.open_easel(easel);
+        assert!(s.poll_live_clips().is_some());
+        s.core.continue_chromium(true);
+        assert!(s.poll_outdated() && s.poll_live_clips().is_none());
     }
 
     #[test]
@@ -276,6 +303,9 @@ mod tests {
         assert!(!s.offers_inspector(key), "its window would have no bar");
         assert!(s.poll_outdated() && !s.poll_outdated());
         s.pages.insert(key, crate::web::tests_page());
+        let profile = s.model.profile().unwrap();
+        let path = "/tmp/7.zip".into();
+        s.download_event(profile, true, engine::Event::DownloadProgress { id: 7, retry: None, path, done: 1, total: None, paused: false });
         s.page_fullscreen = Some(key);
         let mut rt = window(s);
         let [x, y, wide, high] = rt.presented("outdated-bar").unwrap().0;
@@ -292,9 +322,20 @@ mod tests {
         assert!(menu[1] + menu[3] < y && y == 760.0 - taken(&rt.state), "a menu stays above it, {menu:?}");
         rt.update(|s, _| s.menu = None);
         settle(&mut rt);
+        rt.update(|s, tx| {
+            tx.set_keymap(s.bindings.keymap());
+            tx.focus("outdated-stop", true);
+        });
+        settle(&mut rt);
+        rt.key(rune::KeyEvent { key: rune::Key::Command('k'), mods: rune::Mods::CMD });
+        settle(&mut rt);
+        assert!(rt.state.command.is_some(), "shortcuts run with the keyboard on the bar");
+        rt.update(|s, _| s.command = None);
+        settle(&mut rt);
         rt.click("outdated-stop");
         assert!(rt.state.core.chromium_continues.get().is_none());
         rt.update(|s, _| assert!(s.poll_outdated() && !s.pages.contains_key(&key)));
+        assert!(rt.state.library.transfers.is_empty() && rt.state.saved_downloads()[0].state == "failed", "its downloads end too");
         settle(&mut rt);
         assert!(rt.find("outdated-bar").is_none());
 
