@@ -310,7 +310,7 @@ computers.
   page.
 - iOS and Android: on phones your accent colour glows softly over the start page's backdrop and behind the tab overview.
 - iOS and Android: on phones the row for what you typed in the address field says whether Go opens an address or searches.
-- iPhone: Theme in the page menu changes theme and accent on the spot, and Settings › Appearance has
+- iPhone: Theme in the page menu changes theme and accent on the spot, and Settings › Themes has
   switches for a larger bar with its own New Tab button, wide tab cards, a bar that stays full size
   and a left-handed bar.
 - iPhone: with VoiceOver, a question is read in full with the site that asks and a waiting answer says that it
@@ -323,7 +323,7 @@ computers.
   carries its address on a small floating pill.
 - macOS 26: a site card with blocking, level, pop-ups, zoom, dark mode and mute opens from the Shield
   in the address field, and the start page shows your favourites, or your pinned tabs while you have
-  none. Settings › Themes offers a mountain lake in your theme's colours.
+  none. Settings › Appearance offers a mountain lake in your theme's colours.
 - macOS: Themes, which the start page shows when the pointer comes to its bottom right corner, and
   Change Theme in the command palette change theme and accent on the spot.
 - Themes can set `--tarn-glass`, how much of the page shows through the floating glass.
@@ -1099,8 +1099,8 @@ computers.
   Web Inspector is then available on pages from localhost, 127.0.0.1 and ::1 in any profile, never in
   a private space or at Lockdown. macOS, Windows, Linux and iOS have it; Android's WebView can only
   be inspected for every page at once, so it keeps to the Developer switch and profile.
-- Settings › Appearance has a Favorites in every space switch, off until you turn it on, also in the
-  command palette on every client: with it on, each space of a profile shows the profile's favorite
+- Settings › Tabs (Settings › Themes on iOS and Android) has a Favorites in every space
+  switch, off until you turn it on, also in the command palette on every client: with it on, each space of a profile shows the profile's favorite
   tiles, once per site. Other profiles and private spaces keep their own.
 - A live folder can follow a merge request or issue list on gitlab.com as it already follows a
   GitHub list: open the project's list in a tab and the folder fills with that project's merge
@@ -1159,13 +1159,6 @@ computers.
   macOS: the address field in every layout, the Gestures bar on phones and iPad included, the
   toolbar, sidebar and extension buttons, and on Linux the pinned tiles and the selected tab. The
   address field keeps Tarn's own security colours on its glass. Solid does not change.
-- The Glass style no longer makes the window see-through on its own: Settings › Appearance has a
-  separate See-through window switch, off until you turn it on, on macOS and Linux. Glass now has at
-  most two more rows: Frosted or Clear where the system draws the glass, and that switch. The Tint,
-  Transparency and Blur behind the window settings are gone; Tarn uses the tint and transparency
-  it already defaulted to, always blurs the desktop where it can, and still holds transparency back
-  as far as text needs. Corners and Frame have their own Shape group on macOS and Windows. First-run
-  setup calls the plain style Solid, as Settings does.
 - New Tab on a tab that shows no page yet keeps that tab and puts the cursor in its address field
   instead of opening a second blank tab, on every client, from the New Tab button, shortcut, menu
   entry and command. A pinned tab, one in Split View and New Tab in Group still get a new tab.
