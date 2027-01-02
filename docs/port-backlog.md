@@ -279,16 +279,6 @@ Reference: none yet.
 - [ ] iOS
 - [ ] Android
 
-### iOS's native app (2026-12-24)
-
-What it does: the iPhone's and iPad's screens are drawn in Swift and SwiftUI instead of NSH, over the same commands and parts as
-Android's. It is built with `mobile/ios/Tarn.xcodeproj` and does not ship yet; releases still package `mobile/app`. As on Android, closing the private space
-or a burner tab there stops its downloads, the private space after asking; in `mobile/app` they go on.
-Shared API: `mobile_core::session::Session`, `mobile/ios/Tarn/Core/tarn.h`.
-Reference: `mobile/android/host/src/main/kotlin/dev/tarn/android` (the same screens in Kotlin), `mobile/app/src/ui`.
-
-- [ ] iOS — to do: the switch of CI and releases to the Xcode project
-
 ### Floating glass chrome and the lake start page (2026-12-23)
 
 What it does: the bar, menu, site card, tab overview and search float over the page as glass in the

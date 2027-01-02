@@ -1,8 +1,7 @@
 # Mobile apps: iOS and Android
 
-Status: in progress (nsh-plan P3/P4 for iOS). iOS runs on Native Shell (NSH), Android on a native Kotlin and
-Compose shell; both sit on `crates/mobile-core`. A native SwiftUI app for iPhone and iPad (`mobile/ios/Tarn`) over the same
-commands as Android is being built and does not ship yet (`docs/port-backlog.md`). This builds on `docs/nsh-plan.md` (decisions and P0 results) and
+Status: in progress. iOS runs on a native SwiftUI shell (`mobile/ios/Tarn`, since 0.3.0; `mobile/app` on Native Shell before), Android on a
+native Kotlin and Compose shell; both sit on `crates/mobile-core`. This builds on `docs/nsh-plan.md` (decisions and P0 results) and
 `docs/shared-core.md` (web-view contract, `browser-core`). macOS and Windows code is not changed by this work.
 
 ## 1. Layout
