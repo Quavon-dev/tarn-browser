@@ -7,8 +7,7 @@ S4); no Mac is needed.
 ## What CI produces
 
 Every push and pull request runs `.github/workflows/ci.yml`, which builds and tests the shared crates and every client's
-new app (macOS, Windows, Linux, iOS, Android; `next` in `packaging/apps.conf`) but publishes nothing. While a release ships
-`current`, `release.yml` compiles those apps but no workflow tests them, except the macOS and Windows app in a Chromium update: run their tests ("Checks" in `CONTRIBUTING.md`) before it. Pushing a tag `v*` runs
+new app (macOS, Windows, Linux, iOS, Android; `next` in `packaging/apps.conf`), which releases and nightlies ship, but publishes nothing. Pushing a tag `v*` runs
 `.github/workflows/release.yml`, which builds every client, signs the macOS app and both update
 feeds ("Signing in CI") and publishes a GitHub release with:
 
@@ -17,7 +16,7 @@ feeds ("Signing in CI") and publishes a GitHub release with:
   signed Sparkle feed.
 - `Tarn-<tag>-unsigned.zip`: the same app as `scripts/bundle.sh` built it, before signing.
 - `Tarn-<tag>-windows-x64-unsigned.zip`: `tarn.exe` (CEF's sandbox launcher), `tarn.dll` (Tarn,
-  `crates/app-dll`, or `desktop/dll` in nightlies) and `tarn-cli-bridge.exe` with the CEF runtime and the licence texts (`scripts/package-windows.sh`,
+  `desktop/dll`) and `tarn-cli-bridge.exe` with the CEF runtime and the licence texts (`scripts/package-windows.sh`,
   with the licence list of that app); `tarn.exe` and `tarn.dll` must carry the same
   certificate, or the launcher refuses the DLL; and
   `Tarn-<tag>-windows-x64-setup-unsigned.exe`, the Inno Setup installer of the same folder
@@ -31,7 +30,7 @@ feeds ("Signing in CI") and publishes a GitHub release with:
 - `tarn_<version>_<distribution>_amd64.deb` (Debian, Ubuntu), the Fedora `.rpm` and the Arch
   `.pkg.tar.zst`, and the portable `tarn-<version>-linux-x86_64.tar.gz`, each built in a clean container
   by `linux/packaging/build-all.sh`.
-- `Tarn-<tag>-ios-unsigned.zip` (`nsh package --target ios`, or `mobile/ios/Tarn.xcodeproj` in nightlies, built with Xcode 26.3 and the iOS 26 SDK; the bundle
+- `Tarn-<tag>-ios-unsigned.zip` (`mobile/ios/Tarn.xcodeproj`, built with Xcode 26.3 and the iOS 26 SDK; the bundle
   carries `PrivacyInfo.xcprivacy` from `mobile/ios` and the toolchain's `DT*` Info.plist keys),
   `Tarn-<tag>-android-unsigned.aab` (`bundleRelease`, for Google Play): unsigned build outputs.
   Protected store jobs sign and upload the iOS bundle and Android AAB after verification ("Store
@@ -41,10 +40,9 @@ feeds ("Signing in CI") and publishes a GitHub release with:
 - CycloneDX SBOMs, one per client, each listing the crates built into it for that client's target
   (`cargo cyclonedx`): `Tarn-<tag>.cdx.json` (macOS app and `tarn-cli-bridge`, plus the embedded
   Sparkle framework and CEF), `Tarn-<tag>-windows-x64.cdx.json` (the DLL crate and
-  `tarn-cli-bridge`, plus CEF), `Tarn-<tag>-linux.cdx.json` (the `linux/` workspace, `desktop/` in nightlies, and
+  `tarn-cli-bridge`, plus CEF), `Tarn-<tag>-linux.cdx.json` (the `desktop/` workspace and
   `tarn-cli-bridge`; WebKitGTK and the other system libraries come from the distribution or
-  runtime), `Tarn-<tag>-ios.cdx.json` (`mobile/app`; NSH's own platform crates, which
-  `nsh package` adds in its generated workspace, are not listed; `mobile/ios` in nightlies), `Tarn-<tag>-android.cdx.json`
+  runtime), `Tarn-<tag>-ios.cdx.json` (`mobile/ios`), `Tarn-<tag>-android.cdx.json`
   (`mobile/android/rust`), and
   `Tarn-<tag>-android-java.cdx.json`, the APK's and AAB's Java dependencies from Gradle's
   `releaseRuntimeClasspath`, written by the CycloneDX
@@ -94,9 +92,9 @@ install's container.
 ### Reading a macOS crash report
 
 Release and nightly binaries ship stripped, so a crash report lists Tarn's frames only as
-`tarn + <offset>`. The macOS `build` job keeps `tarn.dSYM`, `tarn-chromium-helper.dSYM` and `tarn-cli-bridge.dSYM` as the
+`tarn + <offset>`. The macOS `build` job keeps `tarn-desktop.dSYM`, `tarn-chromium-helper.dSYM` and `tarn-cli-bridge.dSYM` as the
 run's `dsym` artifact: not attached to the release, but downloadable from the run until its
-artifacts expire. Frames of `tarn` resolve against `tarn.dSYM` (`tarn-desktop.dSYM` for a nightly), frames of the `tarn Helper`
+artifacts expire. Frames of `tarn` resolve against `tarn-desktop.dSYM` (`tarn.dSYM` before 0.3.0), frames of the `tarn Helper`
 processes (GPU, Renderer and the others) against `tarn-chromium-helper.dSYM`, frames of
 `tarn-cli-bridge` against its own. Take the artifact from
 the run that built the version in the report, check that `dwarfdump --uuid` on the dSYM shows the
@@ -112,8 +110,7 @@ whitespace or commas (`scripts/bundle.sh` refuses such paths). For a release bui
 Cargo's home, the Rust sysroot and CEF, `-ffile-prefix-map` for the C code that crates build, and
 the linker's `-oso_prefix` for the object paths that otherwise feed the Mach-O UUID.
 `.github/workflows/reproducible.yml` builds them weekly from two checkouts at different paths, the
-second with its own Cargo home, and fails if they differ. It compares the apps a release ships, not
-a nightly's (`packaging/apps.conf`). The rest of the bundle and the zip are not
+second with its own Cargo home, and fails if they differ. It compares the apps a release ships (`packaging/apps.conf`). The rest of the bundle and the zip are not
 compared.
 
 To rebuild a release yourself (one built since `scripts/bundle.sh` sets these flags), check out its
@@ -145,15 +142,15 @@ manifests' version. Users get nightlies through
 the Nightly channel ("Update channels" below).
 
 `packaging/apps.conf` decides for every client which apps a nightly and a release ship
-(`scripts/shipped-apps.sh`). Nightlies ship the next ones: `desktop/` on macOS, Windows and Linux and
+(`scripts/shipped-apps.sh`). Since 0.3.0 both ship the next ones: `desktop/` on macOS, Windows and Linux and
 `mobile/ios/Tarn.xcodeproj` on iPhone and iPad, under the same names, app IDs, data folders and
-feeds, so they install as updates; releases ship them once its `release` line says `next`. The AUR
+feeds, so they install as updates over the apps before them. The AUR
 package and the Flatpak follow the `release` line; the Flathub manifest needs
 `linux/packaging/build.sh`, so its tag must name a release that contains it. A nightly Linux package has the version of the
 release before it, so a package manager reinstalls rather than updates it. Android has one app. On macOS the next app keeps the site data of Chromium tabs in
 a folder of its own (`Chromium-OSR`) and deletes the old one at its first start, so sign-ins there are
-asked for again and what sites stored there is lost; WebKit tabs keep both. Going back from a nightly to
-a release that ships `crates/app` leaves `Chromium-OSR` behind: that app does not know the folder, so
+asked for again and what sites stored there is lost; WebKit tabs keep both. Going back to
+a release before 0.3.0, which ships `crates/app`, leaves `Chromium-OSR` behind: that app does not know the folder, so
 neither deleting a profile nor deleting everything reaches it, and users delete the folder by hand.
 
 The release notes open with an install line naming
@@ -272,7 +269,7 @@ then writes them into Info.plist as `SUFeedURL` and `SUPublicEDKey` and refuses 
 an https URL or a key that is not 44 base64 characters. The app loads Sparkle only when both are
 present and valid (`platform::updater::configured`), so an unconfigured or unbundled build never
 starts it, and its delegate answers `feedURLStringForUpdater:` with the Info.plist feed, which
-Sparkle asks before any feed URL stored in user defaults; Settings › Advanced then shows "Not set up in this build" and Tarn › Check for Updates…
+Sparkle asks before any feed URL stored in user defaults; Settings › About Tarn then shows "Not set up in this build" and Tarn › Check for Updates…
 is disabled.
 
 Tarn installs an updater delegate (`platform::updater`). It records the time of each check whose
@@ -314,7 +311,7 @@ new install and loses it seven days after the last verified check on an updated 
 
 ### Update channels
 
-Settings › Advanced › Nightly builds (in `desktop/` Settings › About; macOS and Windows, setting `nightly_updates`) switches the
+Settings › About Tarn › Nightly builds (macOS and Windows, setting `nightly_updates`) switches the
 updater to the same feed files in the `nightly` release (`platform::updater::nightly_feed`).
 Nightly builds have the version `<latest release>.<nightly run number>`, so each nightly is newer
 than the release it follows and older than the next one. The nightly feeds carry their channel

@@ -175,9 +175,10 @@ Linux, iOS and Android.
 ### Design and themes
 
 - **A calm look on every client:** a neutral slate palette, raised buttons and sunken fields,
-  pill-shaped controls and Settings in six short tabs. The previous blue look stays as the Lake
+  pill-shaped controls and Settings you can search. The previous blue look stays as the Lake
   themes.
-- **Glass or Solid:** Settings › Appearance › Style › Glass turns the controls to glass, the
+- **Glass or Solid:** Settings › Appearance › Liquid Glass (Settings › Themes on phones and
+  tablets) turns the controls to glass, the
   system's Liquid Glass on macOS 26 and iOS 26 and a glass Tarn draws elsewhere. On macOS 26 the
   sidebar, address field and search float over the page, whose edge continues beneath them. Glass is the
   default on macOS 26 and iOS 26 until you pick a style; Solid is the default elsewhere.
@@ -192,8 +193,8 @@ Linux, iOS and Android.
 
 - **Gestures layout,** the default for a new install: one bar at the bottom, the page on the rest of
   the screen, swipes between tabs and an overview of them all. On an iPhone it floats over the page as Liquid
-  Glass in your theme's colours. On tablets a Mac layout with the desktop sidebar, and on iPhone and iPad
-  Touch, are in Settings › Appearance › Layout.
+  Glass in your theme's colours. On tablets a Mac layout with the desktop sidebar is in
+  Settings › Themes.
 - **Pull to reload** in every layout, haptics you can turn off, and a page menu that starts with the
   site and its Shield level.
 - The same Shield levels, Shield card, profiles, private spaces, themes and encrypted sync as on
@@ -205,13 +206,13 @@ Linux, iOS and Android.
   API with your own key, your own Claude Code or Codex CLI on desktop, the system's on-device model where it can answer or, on
   desktop, Ollama on your own computer. On desktop, agents can browse in a window of their own over
   MCP (`tarn --mcp`) or shell commands (`tarn help`). Both are off until you turn them on in
-  Settings › Extensions & AI, and Tarn asks before each agent and site.
+  Settings › AI, and Tarn asks before each agent and site.
 - **One Library** for open tabs, history, bookmarks, Reading List and downloads, with notes per
   profile. On desktop, import history and bookmarks from Firefox, Chrome and other Chromium
   browsers, and cookies from Firefox everywhere and from Chromium browsers on macOS and Linux.
-  The Rune desktop preview also imports bookmarks from an HTML file and exports a profile's to one.
+  The desktop app also imports bookmarks from an HTML file and exports a profile's to one.
   History, notes, cookies, passwords and site data never sync.
-- **Password AutoFill** in macOS WebKit tabs. Turn it on in Settings › Protection to
+- **Password AutoFill** in macOS WebKit tabs. Turn it on in Settings › Privacy & Shield to
   [import a Safari export](docs/local-passwords.md), choose a saved login at a field and
   confirm with Touch ID or the Mac login password. Entries stay in the local Keychain.
 - **Easels**: canvases of notes and clips of the pages you visit, per profile and on this device
