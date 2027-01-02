@@ -92,9 +92,9 @@ install's container.
 ### Reading a macOS crash report
 
 Release and nightly binaries ship stripped, so a crash report lists Tarn's frames only as
-`tarn + <offset>`. The macOS `build` job keeps `tarn.dSYM`, `tarn-chromium-helper.dSYM` and `tarn-cli-bridge.dSYM` as the
+`tarn + <offset>`. The macOS `build` job keeps `tarn-desktop.dSYM`, `tarn-chromium-helper.dSYM` and `tarn-cli-bridge.dSYM` as the
 run's `dsym` artifact: not attached to the release, but downloadable from the run until its
-artifacts expire. Frames of `tarn` resolve against `tarn.dSYM` (`tarn-desktop.dSYM` for a nightly), frames of the `tarn Helper`
+artifacts expire. Frames of `tarn` resolve against `tarn-desktop.dSYM` (`tarn.dSYM` before 0.3.0), frames of the `tarn Helper`
 processes (GPU, Renderer and the others) against `tarn-chromium-helper.dSYM`, frames of
 `tarn-cli-bridge` against its own. Take the artifact from
 the run that built the version in the report, check that `dwarfdump --uuid` on the dSYM shows the
@@ -269,7 +269,7 @@ then writes them into Info.plist as `SUFeedURL` and `SUPublicEDKey` and refuses 
 an https URL or a key that is not 44 base64 characters. The app loads Sparkle only when both are
 present and valid (`platform::updater::configured`), so an unconfigured or unbundled build never
 starts it, and its delegate answers `feedURLStringForUpdater:` with the Info.plist feed, which
-Sparkle asks before any feed URL stored in user defaults; Settings › Advanced then shows "Not set up in this build" and Tarn › Check for Updates…
+Sparkle asks before any feed URL stored in user defaults; Settings › About Tarn then shows "Not set up in this build" and Tarn › Check for Updates…
 is disabled.
 
 Tarn installs an updater delegate (`platform::updater`). It records the time of each check whose
@@ -311,7 +311,7 @@ new install and loses it seven days after the last verified check on an updated 
 
 ### Update channels
 
-Settings › Advanced › Nightly builds (in `desktop/` Settings › About; macOS and Windows, setting `nightly_updates`) switches the
+Settings › About Tarn › Nightly builds (macOS and Windows, setting `nightly_updates`) switches the
 updater to the same feed files in the `nightly` release (`platform::updater::nightly_feed`).
 Nightly builds have the version `<latest release>.<nightly run number>`, so each nightly is newer
 than the release it follows and older than the next one. The nightly feeds carry their channel

@@ -226,7 +226,7 @@ computers.
 - The new desktop app has the right-click menus of the app before it: the sidebar's own, each space's on its dot, the toolbar's and the address's with Paste and Go. A link opens in Split View from the page's menu, and a space is renamed in place.
 - In the new desktop app a link from another app opens in a small window of its own instead of
   over the page: Open in Tarn (⌘O) moves the page with its history into a tab of the space it belongs
-  to, Esc or ⌘W closes it. Settings › Browsing chooses between that window, the default, and a tab.
+  to, Esc or ⌘W closes it. Settings › Tabs chooses between that window, the default, and a tab.
 - New tabs of the new desktop app on the Mac open in WebKit until you choose Chromium, as in Tarn's
   other desktop app. A choice you made stays.
 - The search bar of the new desktop app says which engine it searches with for a single word or a
@@ -245,7 +245,7 @@ computers.
 - The new desktop app has site scripts, JavaScript of your own for one site. Settings › Privacy &
   Shield turns them on, off until then; you write one in the site's card, where it starts off too.
 - The new desktop app syncs a profile through a folder you pick, off until you turn it on, and
-  checks for updates in Settings › About. Settings › Privacy has the passkey switch and lists every
+  checks for updates in Settings › About Tarn. Settings › Privacy & Shield has the passkey switch and lists every
   connection Tarn makes itself; Chromium's time check with Google can be turned on there and is off
   until you do.
 - The new desktop app gets developer tools, off until you turn them on in Settings › General: the
@@ -292,10 +292,10 @@ computers.
   offers closing, pinning, favourites and moving as actions. Find in Page opens on its field and the tab
   overview on the open tab, and the address comes before the other controls.
 - Android: split views on tablets come back after a restart, except those with a private tab.
-- Android: Summarize in a link preview hands its page to the assistant, once you switch it on in Settings ›
-  Extensions & AI, and Open File in the page menu shows a file from the phone in a new tab.
+- Android: Summarize in a link preview hands its page to the assistant, once you switch it on in
+  Settings › AI, and Open File in the page menu shows a file from the phone in a new tab.
 - Android: the address shows that a tapped link or a sent form loads.
-- Android: a page's selected text can be searched with your search engine, in a new tab.
+- iOS and Android: a page's selected text can be searched with your search engine, in a new tab.
 - Android: the first start opens with the tour again, and every detail step shows what your choice looks like.
 - Android: the start page's backdrop runs on under the search bar, without a blur around it.
 - Android: the colours of two spaces with themes of their own blend while you swipe between them, a ring around
@@ -306,8 +306,8 @@ computers.
 - iOS: Tarn's icon follows the look you choose for the Home Screen: light, dark, clear or tinted.
 - iPhone: with the Glass style, the address bar, menu, site card, tabs and search float over the page
   as Liquid Glass in your theme's colours, light or dark with the page beneath.
-- iPhone: Settings › Appearance › Backdrop offers a mountain lake in your theme's colours for the
-  start page.
+- iPhone: Settings › Themes offers a mountain lake in your theme's colours for the start
+  page.
 - iOS and Android: on phones your accent colour glows softly over the start page's backdrop and behind the tab overview.
 - iOS and Android: on phones the row for what you typed in the address field says whether Go opens an address or searches.
 - iPhone: Theme in the page menu changes theme and accent on the spot, and Settings › Appearance has
@@ -323,7 +323,7 @@ computers.
   carries its address on a small floating pill.
 - macOS 26: a site card with blocking, level, pop-ups, zoom, dark mode and mute opens from the Shield
   in the address field, and the start page shows your favourites, or your pinned tabs while you have
-  none. Settings › Appearance › Backdrop offers a mountain lake in your theme's colours.
+  none. Settings › Themes offers a mountain lake in your theme's colours.
 - macOS: Themes, which the start page shows when the pointer comes to its bottom right corner, and
   Change Theme in the command palette change theme and accent on the spot.
 - Themes can set `--tarn-glass`, how much of the page shows through the floating glass.
@@ -355,7 +355,7 @@ computers.
   site, submit forms, act where password or payment fields hold values and upload files without
   asking, until the session ends or you press Ask Again. Private and Lockdown pages stay out of
   reach and it still never types passwords.
-- macOS: Password AutoFill in WebKit tabs. Turn on AutoFill passwords in Settings › Protection to
+- macOS: Password AutoFill in WebKit tabs. Turn on AutoFill passwords in Settings › Privacy & Shield to
   choose a saved login at a field or with Fill Password in the command palette, create a password
   or import a Safari export. Logins stay in this Mac's Keychain, and each fill asks for Touch ID or
   your login password.
@@ -396,7 +396,7 @@ computers.
   Favorites, a folder, a group or a split.
 - The new desktop app's Settings search also finds single settings and shortcuts, and opens
   the page with the row marked.
-- On desktop, Settings › General lists every site the profile has something set for, once each,
+- On desktop, Settings › Profiles lists every site the profile has something set for, once each,
   and has Import and Set Up Again beside them.
 - On desktop, the site card has an editor for your own CSS for a site.
 - On desktop, the Shield card in Settings is drawn again: it leans under the pointer, turns over
@@ -483,8 +483,8 @@ computers.
   its rule.
 - macOS and Windows get the Gestures layout: tabs behind a bar under the page, swipe on it to change
   tabs, swipe up on a Mac trackpad or press its button for a deck of tab cards the keyboard drives.
-  Turn it on in Settings › Layout › Tabs, the View menu or the command palette.
-  Linux gets the same bar and tab deck, in Settings › Appearance › Tabs and the command palette.
+  Linux gets the same bar and tab deck. Turn it on in Settings › Appearance or the
+  command palette.
 - Easels on every client: canvases of notes and page clips, kept on this device per profile.
   Clip to Easel takes the visible part of a page, never in a private space, a burner tab or at
   Lockdown. Open them from the History menu or the command palette on macOS and Windows, the
@@ -510,31 +510,31 @@ computers.
 - iOS and Android get Developer Mode behind the Web Inspector switch, as on desktop: JSON pages open
   as a collapsible tree with a Raw view, and servers on common dev ports (3000, 5173, 8080 and others)
   are listed in Settings › Developer and on the start page. Never at Lockdown.
-- On iPad and Android tablets with a hardware keyboard, shortcuts can be changed in Settings › Keyboard
-  Shortcuts, with the same conflict rules as desktop; undo, copy, paste, select all, find and Escape
+- On iPad and Android tablets with a hardware keyboard, shortcuts can be changed in
+  Settings › Shortcuts, with the same conflict rules as desktop; undo, copy, paste, select all, find and Escape
   stay with the system.
 - With Developer Mode on, iOS and Android get Responsive Size in the page menu, and on tablets in the
   toolbar. It shows the page at phone, tablet and laptop widths, scaled to fit, and the last step
   returns it to its own size.
 - Site scripts on every client: your own JavaScript for a site, run in an isolated world of that
-  site's pages only. Off until you turn on Settings › Protection › Sites › Site scripts, each new
+  site's pages only. Off until you turn on Site scripts in Settings › Privacy & Shield, each new
   or imported script starts switched off, and none runs in a private space or a burner tab.
 - A Google Meet call in the mini-player shows its chat underneath, where you can type a line, on
   macOS, Windows, Linux and iOS; never in a private space, a burner tab or at Lockdown.
 - The assistant can take matching entries from your history (Add Matching History, at most 50, each
   shown before you send) and rename your pinned tabs (Tidy Tab Titles, sending only their hosts and
-  titles, undoable), on every client. Each is its own switch in Settings › Extensions & AI, off
+  titles, undoable), on every client. Each is its own switch in Settings › AI, off
   until you turn it on, and history is never added with CLI all access.
 - The assistant can answer through the OpenAI API with your own key, on every client. It is off
-  until you choose it in Settings › Extensions & AI, the key stays in your system's secret store,
+  until you choose it in Settings › AI, the key stays in your system's secret store,
   and OpenAI is asked to store nothing, with its tools and web search off. Tidy Tab Titles,
   link-preview Summarise and Browse for Me are not offered with it.
 - Browse for Me on every client, off by default: the assistant searches your search engine, reads
   up to 6 result pages out of sight, without your cookies, site data or history, and answers with
-  its sources listed. Turn it on in Settings › Extensions & AI; never in a private space, a burner
+  its sources listed. Turn it on in Settings › AI; never in a private space, a burner
   tab or at Lockdown, and never with CLI all access.
 - On every client a link preview can be summarised in the assistant: turn on the
-  summary in Settings › Extensions & AI, then click Summarise in the open preview; nothing is sent
+  summary in Settings › AI, then click Summarise in the open preview; nothing is sent
   before that click, and never for a local file, a home-network page or a private, burner or
   Lockdown page.
 - Linux: a two-finger swipe over the sidebar moves the space list with your fingers and lands on
@@ -551,7 +551,7 @@ computers.
   assistant with the page attached and /Summarize ready; nothing is sent until you press Send.
 - iOS and Android can install an extension from a folder in Settings › Extensions, with the same
   consent as a .zip file, and tab groups on phones show an icon you pick.
-- On iPad and Android tablets, Settings › Appearance › Design puts the address field in the
+- On iPad and Android tablets, Settings › Themes puts the address field in the
   sidebar, in a bar above the page or in a compact bar, and Hide sidebar automatically keeps the
   sidebar out of the way until you need it.
 
@@ -572,7 +572,7 @@ computers.
   tabs, or of its group, like every other new tab, on every client; with tabs on top or the
   gestures bar it still opens after the tab it came from.
 - iPad and Android tablets start with the Sidebar design, the address field in the sidebar, as on
-  macOS; Settings › Appearance › Design switches back to Classic.
+  macOS; Settings › Themes puts it above the page again.
 - On Linux a tab dragged to another window, or a link peek or mini window opened as a tab, keeps
   its live page and back history instead of loading it again.
 - **The new desktop app's command bar matches the final design.** Its hint, addresses and actions
@@ -1089,12 +1089,13 @@ computers.
   the page's profile and Shield. It gets the pop-up limit and the local-network check of Open Link
   in New Tab, also in a burner tab, and the page's own pop-ups stay closed. Open in Tab loads it in
   a new tab, or in the burner tab it came from, and Close or a tap beside the sheet dismisses it.
-- Settings › Downloads has a new "Show system screenshots in the Library" switch, off until you turn
+- Settings › General has a new "Show system screenshots in the Library" switch, off until you turn
   it on: the Library's Downloads page then also lists, newest first, the screenshots the system saved
   (the Desktop or the folder you chose on macOS, Pictures\Screenshots on Windows and Linux), and a
   row shows the file in its folder. Tarn reads only file names and dates there and never opens or
   changes a screenshot. It is not offered in private spaces, on iOS or on Android.
-- Settings › Advanced › Developer has a new "Developer tools on local pages" switch, off until you turn it on:
+- Settings › General › Developer on desktop and Settings › Developer on iOS have a new switch for
+  developer tools on local pages, off until you turn it on:
   Web Inspector is then available on pages from localhost, 127.0.0.1 and ::1 in any profile, never in
   a private space or at Lockdown. macOS, Windows, Linux and iOS have it; Android's WebView can only
   be inspected for every page at once, so it keeps to the Developer switch and profile.
@@ -1114,11 +1115,11 @@ computers.
   the file as made by a newer Tarn.
 - Extensions that ask for the `offscreen` permission can keep one hidden document of their own
   (`chrome.offscreen`) on every client, for work that needs a page. It can only exchange the
-  extension's own messages, and Settings › Extensions & AI has a switch for it, on by default.
+  extension's own messages, and Settings › Extensions has a switch for it, on by default.
 - Extensions can use `chrome.windows` for their own pages on every client: `getCurrent`, `getAll`,
   `get`, `getLastFocused`, `create` for their options page and `remove` list and close only the
   extension's own open popup, options and side panel pages, never your windows or tabs.
-- Settings › Extensions & AI installs a Firefox `.xpi` package like a `.zip` on every client; a
+- Settings › Extensions installs a Firefox `.xpi` package like a `.zip` on every client; a
   Manifest V2 one is refused with the same message as any other.
 - Extensions that ask for the `declarativeNetRequest` permission can add network rules while they
   run (`chrome.declarativeNetRequest`: dynamic and session rules, and turning their rulesets on or

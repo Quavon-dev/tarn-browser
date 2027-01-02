@@ -205,22 +205,6 @@ Reference: `desktop/src/picker.rs`.
 - [ ] iOS — run the script in `mobile/ios` and add the button in `mobile/app/src/ui/panels.rs`
 - [ ] Android — the same through `TarnWebView`
 
-### Search for selected text (2026-12-25)
-
-What it does: the menu of text selected on a page has "Search with" the user's search engine, which searches for its first
-200 characters in a new tab of the same space, always as a search and never as an address or a bang. Not at Lockdown or in a
-burner tab.
-Shared API: `browser_core::command::{search_label, selection_search}`; on mobile the view's `searchMenu` prop and
-`searchSelection` event, which `mobile_core`'s `Shell::search_selection` answers.
-Reference: `mobile/ios/src/handler.rs` (`search_element`), `mobile/ios/src/scripts.rs` (`search_selection`).
-
-- [ ] macOS — the page's menu in `crates/app`, for WebKit and Chromium; the Rune desktop shell has it
-- [ ] Windows — the same as macOS on Chromium
-- [ ] Linux — the `context-menu` of `linux/webkit`; the Rune desktop shell has it
-- [ ] iOS — the native app has it and does not ship yet ("iOS's native app"); `CHANGELOG.md` names it with the first
-  client that ships it
-- [x] Android — the text selection action mode of `PageView`
-
 ### The "Not Secure" mark from the page's commit on (2026-12-24)
 
 What it does: the address is marked as not secure from the commit of a page over plain HTTP or under a certificate
@@ -245,7 +229,7 @@ Reference: `crates/mobile-core/src/shell.rs` (`restore_splits`, `keep_splits`).
 - [ ] macOS — `Browser::splits` in `crates/app/src/browser.rs`; a split belongs to one window
 - [ ] Windows — the same as macOS
 - [ ] Linux — `linux/src/browser.rs`
-- [ ] iOS — the native app has it and does not ship yet ("iOS's native app")
+- [x] iOS
 - [x] Android
 
 ### A download address on the local network typed into a new tab (2026-12-25)
@@ -294,8 +278,7 @@ Reference: `crates/app/src/float.rs`, `mobile/app/src/ui/phone.rs`, `mobile/app/
 - [x] macOS — on macOS 26 over WebKit pages; Chromium tabs and earlier systems keep the page beside the sidebar
 - [x] Windows — beside the page, see-through over the start page (`docs/windows-plan.md` §8)
 - [ ] Linux — the same shapes, solid, in `linux/src/ui`
-- [ ] iOS — iPhone has it; the iPad's sidebar, toolbar and start page have it in the native app only, which does
-  not ship yet
+- [x] iOS
 - [x] Android — `mobile/android/host/src/main/kotlin/dev/tarn/android/glass`, on phones and tablets
 
 ### Clear Site Data in the site card (2026-12-24)
