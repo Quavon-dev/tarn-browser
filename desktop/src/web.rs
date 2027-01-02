@@ -1160,6 +1160,7 @@ fn rules(s: &State, key: TabKey, (private, profile): (bool, Id), url: &str) -> R
         lockdown: s.core.level(private, profile, parsed.as_ref()).is_none_or(|level| level == shield::ShieldLevel::Lockdown),
         file: parsed.is_some_and(|url| s.opened_file(key, &url)),
         refuse_passkeys: agent_gate.is_some(),
+        stays_closed: agent_gate.is_some(),
         agent_gate: agent_gate.or_else(|| s.auth_gate(key)),
         refuse_downloads: false,
         site_scripts: scripts.iter().map(|(host, js)| engine::page_scripts::site_script(host, js)).collect(),
@@ -3207,7 +3208,7 @@ mod tests {
         s.core.profiles.borrow_mut().clear();
         let plain = rules(&s, key, profile, "https://a.test/");
         assert!(plain.lockdown, "the level of a profile that is not open is unknown");
-        assert!(!plain.refuse_passkeys && !plain.file && plain.agent_gate.is_none());
+        assert!(!plain.refuse_passkeys && !plain.stays_closed && !plain.file && plain.agent_gate.is_none());
         // On the Mac a test has no WebKit to open a profile with.
         if s.engine.open_profile(&s.core, profile.0, profile.1) {
             assert!(!rules(&s, key, profile, "https://a.test/").lockdown);
@@ -3217,7 +3218,7 @@ mod tests {
         s.model.agent_profile = Some(profile.1);
         let held = rules(&s, key, profile, "https://b.test/");
         let gate = held.agent_gate.unwrap();
-        assert!(held.refuse_passkeys && !gate(&Url::parse("https://b.test/").unwrap()), "without a session nothing passes");
+        assert!(held.refuse_passkeys && held.stays_closed && !gate(&Url::parse("https://b.test/").unwrap()), "without a session nothing passes");
     }
 
     #[cfg(any(windows, feature = "chromium-pages"))]

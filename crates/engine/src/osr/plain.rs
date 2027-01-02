@@ -373,6 +373,8 @@ pub struct Rules {
     pub agent_gate: Option<Gate>,
     pub refuse_downloads: bool,
     pub refuse_passkeys: bool,
+    /// Requests nothing once Chromium is outdated, also while the user goes on with it (S45).
+    pub stays_closed: bool,
     /// The user's scripts (S34), one `page_scripts::site_script` each.
     pub site_scripts: Vec<String>,
 }

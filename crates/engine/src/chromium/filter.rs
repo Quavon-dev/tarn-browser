@@ -169,6 +169,7 @@ wrap_resource_request_handler! {
         profile: String,
         store: String,
         lockdown_view: bool,
+        stays_closed: bool,
         shell_download: Option<(u64, bool, String, bool)>,
         refused: bool,
     }
@@ -188,7 +189,7 @@ wrap_resource_request_handler! {
 
         // Runs on CEF's IO thread: reads only the snapshot and CEF's own thread-safe objects.
         fn on_before_resource_load(&self, browser: Option<&mut Browser>, _frame: Option<&mut Frame>, request: Option<&mut Request>, callback: Option<&mut Callback>) -> ReturnValue {
-            if super::outdated(&self.store, self.lockdown_view) {
+            if super::outdated(&self.store, self.lockdown_view || self.stays_closed) {
                 return ReturnValue::CANCEL;
             }
             let (Some(request), Some(shield)) = (request, shield_for(&self.profile)) else { return ReturnValue::CANCEL };
@@ -266,13 +267,13 @@ wrap_request_context_handler! {
 
     impl RequestContextHandler {
         fn resource_request_handler(&self, _browser: Option<&mut Browser>, _frame: Option<&mut Frame>, request: Option<&mut Request>, _is_navigation: i32, is_download: i32, _request_initiator: Option<&CefString>, _disable_default_handling: Option<&mut i32>) -> Option<ResourceRequestHandler> {
-            Some(TarnFilter::of(None, self.profile.clone(), self.store.clone(), false, (is_download == 1).then_some(None), request.as_deref()))
+            Some(TarnFilter::of(None, self.profile.clone(), self.store.clone(), (false, false), (is_download == 1).then_some(None), request.as_deref()))
         }
     }
 }
 
 impl TarnFilter {
-    /// For a download request of tab `download_of` (`Some(None)`: of no browser), with the shell
+    /// `stays_closed` as `osr::Rules` has it. For a download request of tab `download_of` (`Some(None)`: of no browser), with the shell
     /// download it belongs to (`downloads::shell_request`); one that belongs to none is refused
     /// while a shell download of its tab runs, as Chromium may make a running download's request
     /// again from a URL the shell download never had.
@@ -280,7 +281,7 @@ impl TarnFilter {
         hold: Option<String>,
         profile: String,
         store: String,
-        lockdown_view: bool,
+        (lockdown_view, stays_closed): (bool, bool),
         download_of: Option<Option<u64>>,
         request: Option<&Request>,
     ) -> ResourceRequestHandler {
@@ -290,7 +291,7 @@ impl TarnFilter {
             Some((tab, https_only, super::downloads::without_fragment(&first).to_owned(), waiting))
         });
         let refused = shell_download.is_none() && download_of.is_some_and(super::downloads::shell_running);
-        Self::new(hold, profile, store, lockdown_view, shell_download, refused)
+        Self::new(hold, profile, store, lockdown_view, stays_closed, shell_download, refused)
     }
 }
 

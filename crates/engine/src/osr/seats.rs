@@ -70,7 +70,7 @@ wrap_request_context_handler! {
         // Requests without a page, as a service worker's; on CEF's IO thread.
         fn resource_request_handler(&self, _browser: Option<&mut Browser>, _frame: Option<&mut Frame>, request: Option<&mut Request>, _is_navigation: i32, is_download: i32, _request_initiator: Option<&CefString>, _disable_default_handling: Option<&mut i32>) -> Option<ResourceRequestHandler> {
             let profile = filter::workers_of(&self.store);
-            Some(filter::TarnFilter::of(None, profile, self.store.clone(), false, (is_download == 1).then_some(None), request.as_deref()))
+            Some(filter::TarnFilter::of(None, profile, self.store.clone(), (false, false), (is_download == 1).then_some(None), request.as_deref()))
         }
     }
 }

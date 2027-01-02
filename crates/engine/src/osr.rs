@@ -1417,6 +1417,7 @@ wrap_request_handler! {
         id: u64,
         seat: Seat,
         lockdown: bool,
+        stays_closed: bool,
     }
 
     impl RequestHandler {
@@ -1472,7 +1473,7 @@ wrap_request_handler! {
             {
                 downloads::inner_frame_request(self.id, &CefString::from(&request.url()).to_string());
             }
-            Some(filter::TarnFilter::of(None, self.seat.profile.clone(), self.seat.store.clone(), self.lockdown, (is_download == 1).then_some(Some(self.id)), request.as_deref()))
+            Some(filter::TarnFilter::of(None, self.seat.profile.clone(), self.seat.store.clone(), (self.lockdown, self.stays_closed), (is_download == 1).then_some(Some(self.id)), request.as_deref()))
         }
 
         // CEF's IO thread: the page answers on the UI thread. Only Basic and Digest are asked for,
@@ -2051,7 +2052,7 @@ impl OsrView {
             finder: Finder::new(id),
             menus: Menus::new(id),
             downloads: Downloads::new(id, seat.store.clone()),
-            gate: Gate::new(id, seat, rules.lockdown),
+            gate: Gate::new(id, seat, rules.lockdown, rules.stays_closed),
             keys: Keys::new(id),
             commands: Commands::new(),
             dialogs: Dialogs::new(id),

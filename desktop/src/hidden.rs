@@ -110,6 +110,7 @@ impl State {
                 agent_gate: Some(gate),
                 refuse_downloads: true,
                 refuse_passkeys: true,
+                stays_closed: true,
                 ..Default::default()
             };
             let (by, size) = (By::Page(None), (SIZE.0 as f32, SIZE.1 as f32));
