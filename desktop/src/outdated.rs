@@ -76,6 +76,11 @@ impl State {
 
     fn continue_outdated(&mut self, key: TabKey) {
         if self.asks_outdated(key) && self.offers_outdated(key) && !self.outdated_waits() {
+            // Hidden pages from before the limit go before the engine lets requests through again.
+            self.each_window(|s| {
+                s.end_live_clips();
+                s.browse_skipped();
+            });
             self.core.continue_chromium(true);
             check_chromium(&self.core);
         }
@@ -93,7 +98,7 @@ impl State {
     }
 
     /// Opens the closed pages once the user goes on, and closes every page once that ends, those of
-    /// extensions included, and stops the downloads. Hidden pages from before go either way.
+    /// extensions included, and stops the downloads.
     pub fn poll_outdated(&mut self) -> bool {
         if self.outdated.held && self.outdated.looked.is_none_or(|at| at.elapsed() >= LOOK) {
             self.outdated.looked = Some(Instant::now());
@@ -112,8 +117,6 @@ impl State {
             }
         }
         self.each_window(|s| {
-            s.end_live_clips();
-            s.browse_skipped();
             // Closes the developer tools, which Chromium shows in a window without the bar.
             s.dev.look_again();
             for key in s.live.keys().copied().collect::<Vec<_>>() {
@@ -279,6 +282,8 @@ mod tests {
     #[test]
     fn a_hidden_page_from_before_goes_when_going_on_starts() {
         let Some(mut s) = closed(28) else { return };
+        s.tests_settle();
+        let key = s.model.active.unwrap();
         let (_, profile) = s.model.profile().unwrap();
         let png = engine::favicon::png_from_premultiplied(8, 8, vec![255; 256]).unwrap();
         browser_core::easel::add_clip(&s.core.disk, profile, png, "https://a.test/").unwrap();
@@ -287,8 +292,9 @@ mod tests {
         browser_core::easel::set_live(&s.core.disk, profile, clip, true).unwrap();
         s.open_easel(easel);
         assert!(s.poll_live_clips().is_some());
-        s.core.continue_chromium(true);
-        assert!(s.poll_outdated() && s.poll_live_clips().is_none());
+        s.demo_outdated_ask();
+        s.continue_outdated(key);
+        assert!(s.core.chromium_continues.get().is_some() && s.poll_live_clips().is_none());
     }
 
     #[test]
