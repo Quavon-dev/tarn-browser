@@ -393,12 +393,13 @@ pub fn window(s: &State, cx: &mut Cx<State>, (lead, trail): (f32, f32)) -> El {
     if let Some(edit) = &s.address {
         root = root.child(address_suggestions(s, edit, &p, dark));
     }
+    let high = cx.window_size().1 - crate::outdated::taken(s);
     root = root
         .children(crate::library::quick_links::card(s, dark))
         .children(crate::reader::card(s, dark))
-        .children(crate::extensions::popup(s, &p, cx.window_size().1))
+        .children(crate::extensions::popup(s, &p, high))
         .children(crate::extensions::ask(s));
-    root = root.children(crate::safety::site_card(s, cx, dark).into_iter().flatten()).children(crate::spaces::card(s, dark, cx.window_size().1));
+    root = root.children(crate::safety::site_card(s, cx, dark).into_iter().flatten()).children(crate::spaces::card(s, dark, high));
     root = root.children(crate::menus::render(s, &p, &s.at)).children(crate::settings::welcome::intro::view(s, cx.window_size()));
     actions(crate::outdated::over_bar(s, root))
 }
